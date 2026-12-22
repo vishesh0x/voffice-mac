@@ -626,7 +626,12 @@ final class SheetGridView: NSView {
         needsDisplay = true
         onSelect?()
         let name = cellRefName(r: Int32(selected.0), c: Int32(selected.1))
-        setAccessibilityValue("\(name), \(workbook.shown(sheet: sheet, row: selected.0, col: selected.1))")
+        let spoken = "\(name), \(workbook.shown(sheet: sheet, row: selected.0, col: selected.1))"
+        setAccessibilityValue(spoken)
+        // VoiceOver reads the new cell when the selection moves (review 1, R1-5).
+        NSAccessibility.post(element: self, notification: .valueChanged)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: spoken, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
 
     override func keyDown(with event: NSEvent) {
