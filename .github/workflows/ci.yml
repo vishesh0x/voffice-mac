@@ -7,6 +7,14 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: No large files in git
+        run: |
+          large=$(find . -path ./.git -prune -o -type f -size +2M -print)
+          if [ -n "$large" ]; then echo "Files over 2 MB:"; echo "$large"; exit 1; fi
   mac:
     runs-on: macos-15
     timeout-minutes: 90
