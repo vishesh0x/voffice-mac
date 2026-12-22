@@ -46,3 +46,24 @@ final class DocTextReaderTests: XCTestCase {
         XCTAssertTrue(again.doc.paras[0].runs.contains { $0.i })
     }
 }
+
+final class SaveLossTextTests: XCTestCase {
+    func testListStopsAtFiveAndCountsTheRest() {
+        let ids = ["macros", "charts", "pivot_tables", "slicers", "fields", "sections", "indexes"]
+        let losses = ids.map { SaveLoss(id: $0, before: 1, after: 0) }
+        let lines = SaveLossText.list(losses)
+        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines.first, "Macros")
+        XCTAssertEqual(lines.last, "and 2 more")
+    }
+
+    func testCountShowsWhenTheFileHadMany() {
+        XCTAssertEqual(SaveLossText.line(SaveLoss(id: "charts", before: 3, after: 1)), "Charts that Voffice cannot show (2)")
+        XCTAssertEqual(SaveLossText.line(SaveLoss(id: "macros", before: 1, after: 0)), "Macros")
+    }
+
+    func testSameNameShowsOnce() {
+        let losses = [SaveLoss(id: "shapes", before: 1, after: 0), SaveLoss(id: "text_boxes", before: 1, after: 0)]
+        XCTAssertEqual(SaveLossText.list(losses), ["Shapes and text boxes"])
+    }
+}

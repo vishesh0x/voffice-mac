@@ -19,9 +19,15 @@ class VofficeDocument: NSDocument {
     /// saving writes a new modern file.
     var opensAsCopy = false
 
-    // Saving rewrites the file with the core's writers, which can drop parts they do not know. Until the save-loss
-    // sheet of guide section 8.6 is in place, a document is saved when the person saves it, not on its own.
-    override class var autosavesInPlace: Bool { false }
+    /// True when the person said Save on the save-loss sheet for this file in this session (guide section 8.6: ask
+    /// on the first save only).
+    var lossAccepted = false
+    /// The bytes of a check that ran just before a save, kept so that the save does not write the model twice.
+    private var prepared: (type: String, bytes: Data, losses: [SaveLoss])?
+
+    // Documents save on their own (guide section 4.1). A save over a file that the core says can lose content asks
+    // first (SaveLossSheet.swift): until the person says Save, autosave writes to a separate file and the original stays.
+    override class var autosavesInPlace: Bool { true }
     override class var preservesVersions: Bool { true }
     override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
 
@@ -49,11 +55,134 @@ class VofficeDocument: NSDocument {
         return check.kept.isEmpty ? saved : check.bytes
     }
 
-    override func data(ofType typeName: String) throws -> Data {
+    /// What a save as `typeName` would write and lose, without writing the file. The result is kept for the save
+    /// that follows (`data(ofType:)`).
+    func prepareSave(ofType typeName: String) throws -> [SaveLoss] {
+        prepared = nil
         let saved = try write(ofType: typeName)
+        let kept = lastLosses
         let out = checked(saved, ofType: typeName)
-        originalBytes = out
+        let losses = lastLosses
+        lastLosses = kept
+        prepared = (typeName, out, losses)
+        return losses
+    }
+
+    /// Forgets the kept check (the model can change before the next save).
+    func dropPreparedSave() { prepared = nil }
+
+    // A change to the model makes a kept check old.
+    override func updateChangeCount(_ change: NSDocument.ChangeType) {
+        prepared = nil
+        super.updateChangeCount(change)
+    }
+
+    override func data(ofType typeName: String) throws -> Data {
+        let out: Data
+        if let p = prepared, p.type == typeName {
+            out = p.bytes
+            lastLosses = p.losses
+        } else {
+            out = checked(try write(ofType: typeName), ofType: typeName)
+        }
+        prepared = nil
+        if updatesOriginal { originalBytes = out }
         return out
+    }
+
+    /// False while a save writes somewhere that is not the document's own file (a copy, a separate autosave): the
+    /// bytes of the opened file stay the base of the save check.
+    private var updatesOriginal = true
+
+    override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        if saveOperation == .autosaveInPlaceOperation, !lossQuestion(for: url, ofType: typeName).isEmpty {
+            // The person has not said Save yet: keep the changes in a separate file, and leave the original as it is.
+            // (The bytes of the check are written there: they are the same save.)
+            guard let elsewhere = separateAutosaveURL(ofType: typeName) else {
+                completionHandler(nil)
+                return
+            }
+            updatesOriginal = false
+            super.save(to: elsewhere, ofType: typeName, for: .autosaveElsewhereOperation) { [weak self] error in
+                self?.updatesOriginal = true
+                if error == nil { self?.autosavedContentsFileURL = elsewhere }
+                completionHandler(error)
+            }
+            return
+        }
+        updatesOriginal = !(saveOperation == .saveToOperation || saveOperation == .autosaveElsewhereOperation)
+        super.save(to: url, ofType: typeName, for: saveOperation) { [weak self] error in
+            self?.updatesOriginal = true
+            completionHandler(error)
+            if error == nil {
+                NotificationCenter.default.post(name: .vofficeDocumentChanged, object: self)
+            }
+        }
+    }
+
+    // File > Save over a file that can lose content asks first (SaveLossSheet.swift).
+    override func save(_ sender: Any?) {
+        guard let url = fileURL, let type = fileType else { super.save(sender); return }
+        let losses = lossQuestion(for: url, ofType: type)
+        dropPreparedSave()
+        guard !losses.isEmpty else { super.save(sender); return }
+        askBeforeLossySave(losses, closing: false) { [weak self] choice in
+            switch choice {
+            case .save: self?.saveAfterAnswer(sender)
+            case .saveCopy: self?.saveCopyAs()
+            case .dontSave, .cancel: break
+            }
+        }
+    }
+
+    private func saveAfterAnswer(_ sender: Any?) { super.save(sender) }
+
+    // With autosave, closing a window saves without a question. A file that can lose content asks first.
+    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        guard isDocumentEdited, let url = fileURL, let type = fileType else {
+            super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+            return
+        }
+        let losses = lossQuestion(for: url, ofType: type)
+        dropPreparedSave()
+        guard !losses.isEmpty else {
+            super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+            return
+        }
+        askBeforeLossySave(losses, closing: true) { [weak self] choice in
+            guard let self else { return }
+            switch choice {
+            case .save:
+                self.closeAfterAnswer(delegate, shouldCloseSelector, contextInfo)
+            case .saveCopy:
+                self.answerClose(delegate, shouldCloseSelector, contextInfo, false)
+                self.saveCopyAs()
+            case .dontSave:
+                if let autosaved = self.autosavedContentsFileURL {
+                    try? FileManager.default.removeItem(at: autosaved)
+                    self.autosavedContentsFileURL = nil
+                }
+                self.answerClose(delegate, shouldCloseSelector, contextInfo, true)
+            case .cancel:
+                self.answerClose(delegate, shouldCloseSelector, contextInfo, false)
+            }
+        }
+    }
+
+    private func closeAfterAnswer(_ delegate: Any, _ selector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
+        super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    /// The file for autosaves while a save over the original waits for the person's answer.
+    private func separateAutosaveURL(ofType typeName: String) -> URL? {
+        if let url = autosavedContentsFileURL { return url }
+        guard let folder = try? FileManager.default.url(for: .autosavedInformationDirectory, in: .userDomainMask,
+                                                        appropriateFor: nil, create: true) else { return nil }
+        let ext = UTType(typeName)?.preferredFilenameExtension ?? "bin"
+        let base = fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
+        return folder.appendingPathComponent("\(base) (\(UUID().uuidString.prefix(8))).\(ext)")
     }
 
     override func read(from data: Data, ofType typeName: String) throws {
@@ -68,6 +197,29 @@ class VofficeDocument: NSDocument {
         }
         originalBytes = data
         if let format { opensAsCopy = format.opensAsCopy(name: name) }
+    }
+
+    /// A file that opens as a copy (an old binary format, a file whose content is not what its name says) becomes a new
+    /// untitled document in a modern format, so no save, autosave included, writes over the original. The document
+    /// controller calls this after it opens the file.
+    func becomeCopyIfNeeded() {
+        guard opensAsCopy, let url = fileURL else { return }
+        fileURL = nil
+        fileModificationDate = nil
+        fileType = Self.copyType
+        originalBytes = nil
+        displayName = url.deletingPathExtension().lastPathComponent
+        updateChangeCount(.changeDone)
+    }
+
+    /// The type a copy saves as.
+    class var copyType: String {
+        switch family {
+        case .document: return VofficeTypes.docx.identifier
+        case .sheet: return VofficeTypes.xlsx.identifier
+        case .slides: return VofficeTypes.pptx.identifier
+        case .pdf: return UTType.pdf.identifier
+        }
     }
 
     /// Reads the model from the file's bytes. Subclasses override.

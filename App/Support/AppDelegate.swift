@@ -78,4 +78,11 @@ final class VofficeDocumentController: NSDocumentController {
     override func newDocument(_ sender: Any?) {
         (NSApp.delegate as? AppDelegate)?.newFromTemplate(sender)
     }
+
+    // A file that the core opens as a copy becomes an untitled document, so that a save never writes over it.
+    override func makeDocument(withContentsOf url: URL, ofType typeName: String) throws -> NSDocument {
+        let document = try super.makeDocument(withContentsOf: url, ofType: typeName)
+        (document as? VofficeDocument)?.becomeCopyIfNeeded()
+        return document
+    }
 }
