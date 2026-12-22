@@ -94,7 +94,12 @@ final class LibraryModel: ObservableObject {
     func reload() {
         let urls = NSDocumentController.shared.recentDocumentURLs
         DispatchQueue.global(qos: .userInitiated).async {
-            let files = urls.filter { (try? $0.checkResourceIsReachable()) == true }.map(LibraryFile.init)
+            // Leave out a file only when it is sure to be gone; a file the sandbox does not let us check stays.
+            let files = urls.filter { url in
+                do { return try url.checkResourceIsReachable() } catch {
+                    return (error as NSError).code != NSFileReadNoSuchFileError
+                }
+            }.map(LibraryFile.init)
             DispatchQueue.main.async { self.recents = files }
         }
     }
