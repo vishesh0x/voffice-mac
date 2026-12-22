@@ -140,6 +140,27 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { document?.undoManager }
 
+    #if DEBUG
+    // Debug builds print the window's views and their frames once, to the Xcode console, so that a window that shows
+    // nothing can be explained from a log ("voffice-views:" lines).
+    private var printedViews = false
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard !printedViews, let window else { return }
+        printedViews = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            print("voffice-views: window \(window.frame) content \(window.contentLayoutRect) family \(self.family)")
+            func walk(_ v: NSView, _ depth: Int) {
+                guard depth < 9 else { return }
+                let pad = String(repeating: "  ", count: depth)
+                print("voffice-views: \(pad)\(type(of: v)) \(v.frame) hidden=\(v.isHidden) alpha=\(v.alphaValue)")
+                for sub in v.subviews { walk(sub, depth + 1) }
+            }
+            if let root = window.contentView { walk(root, 0) }
+        }
+    }
+    #endif
+
     override func windowTitle(forDocumentDisplayName displayName: String) -> String { displayName }
 
     // MARK: Toolbar
@@ -189,7 +210,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
 
 extension DocumentWindowController: NSSharingServicePickerToolbarItemDelegate {
     func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
-        guard let url = document?.fileURL else { return [] }
+        guard let url = (document as? NSDocument)?.fileURL else { return [] }
         return [url]
     }
 }

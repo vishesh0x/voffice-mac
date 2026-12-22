@@ -87,6 +87,48 @@ targets:
             LSItemContentTypes:
               - com.adobe.pdf
         UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.openxmlformats.wordprocessingml.document
+            UTTypeDescription: Word Document
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [docx]
+              public.mime-type: [application/vnd.openxmlformats-officedocument.wordprocessingml.document]
+          - UTTypeIdentifier: com.microsoft.word.doc
+            UTTypeDescription: Word 97-2004 Document
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [doc]
+              public.mime-type: [application/msword]
+          - UTTypeIdentifier: org.openxmlformats.spreadsheetml.sheet
+            UTTypeDescription: Excel Workbook
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [xlsx]
+              public.mime-type: [application/vnd.openxmlformats-officedocument.spreadsheetml.sheet]
+          - UTTypeIdentifier: com.microsoft.excel.xls
+            UTTypeDescription: Excel 97-2004 Workbook
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [xls]
+              public.mime-type: [application/vnd.ms-excel]
+          - UTTypeIdentifier: org.openxmlformats.presentationml.presentation
+            UTTypeDescription: PowerPoint Presentation
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [pptx]
+              public.mime-type: [application/vnd.openxmlformats-officedocument.presentationml.presentation]
+          - UTTypeIdentifier: com.microsoft.powerpoint.ppt
+            UTTypeDescription: PowerPoint 97-2004 Presentation
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [ppt]
+              public.mime-type: [application/vnd.ms-powerpoint]
+          - UTTypeIdentifier: org.idpf.epub-container
+            UTTypeDescription: EPUB Book
+            UTTypeConformsTo: [public.data, public.composite-content]
+            UTTypeTagSpecification:
+              public.filename-extension: [epub]
+              public.mime-type: [application/epub+zip]
           - UTTypeIdentifier: net.daringfireball.markdown
             UTTypeDescription: Markdown Document
             UTTypeConformsTo: [public.plain-text]

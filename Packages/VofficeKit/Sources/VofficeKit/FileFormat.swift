@@ -36,17 +36,23 @@ public struct FileFormat: Hashable, Sendable {
 
 /// The uniform types of every format, for the document types of the app and the open and save panels.
 public enum VofficeTypes {
-    public static let docx = UTType(importedAs: "org.openxmlformats.wordprocessingml.document", conformingTo: .data)
-    public static let doc = UTType(importedAs: "com.microsoft.word.doc", conformingTo: .data)
-    public static let odt = UTType(importedAs: "org.oasis-open.opendocument.text", conformingTo: .data)
-    public static let markdown = UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
-    public static let epub = UTType(importedAs: "org.idpf.epub-container", conformingTo: .data)
-    public static let xlsx = UTType(importedAs: "org.openxmlformats.spreadsheetml.sheet", conformingTo: .data)
-    public static let xls = UTType(importedAs: "com.microsoft.excel.xls", conformingTo: .data)
-    public static let ods = UTType(importedAs: "org.oasis-open.opendocument.spreadsheet", conformingTo: .data)
-    public static let pptx = UTType(importedAs: "org.openxmlformats.presentationml.presentation", conformingTo: .data)
-    public static let ppt = UTType(importedAs: "com.microsoft.powerpoint.ppt", conformingTo: .data)
-    public static let odp = UTType(importedAs: "org.oasis-open.opendocument.presentation", conformingTo: .data)
+    /// The system's type when macOS declares it (docx, xlsx, pptx, doc, xls, ppt, ...), else the app's own imported
+    /// declaration (Info.plist UTImportedTypeDeclarations). This also works in the test bundle, which has no Info.plist.
+    static func declared(_ identifier: String, _ parent: UTType) -> UTType {
+        UTType(identifier) ?? UTType(importedAs: identifier, conformingTo: parent)
+    }
+
+    public static let docx = declared("org.openxmlformats.wordprocessingml.document", .data)
+    public static let doc = declared("com.microsoft.word.doc", .data)
+    public static let odt = declared("org.oasis-open.opendocument.text", .data)
+    public static let markdown = declared("net.daringfireball.markdown", .plainText)
+    public static let epub = declared("org.idpf.epub-container", .data)
+    public static let xlsx = declared("org.openxmlformats.spreadsheetml.sheet", .data)
+    public static let xls = declared("com.microsoft.excel.xls", .data)
+    public static let ods = declared("org.oasis-open.opendocument.spreadsheet", .data)
+    public static let pptx = declared("org.openxmlformats.presentationml.presentation", .data)
+    public static let ppt = declared("com.microsoft.powerpoint.ppt", .data)
+    public static let odp = declared("org.oasis-open.opendocument.presentation", .data)
 
     public static let documentReadable: [UTType] = [docx, odt, .rtf, doc, markdown, .plainText, .html, epub]
     public static let documentWritable: [UTType] = [docx, odt, .rtf, markdown, .plainText, .html]
@@ -76,8 +82,6 @@ public struct FileProblem: LocalizedError, Sendable {
             case .Invalid(let m), .PasswordRequired(let m), .WrongPassword(let m), .Corrupt(let m), .Unsupported(let m),
                  .TooLarge(let m), .WrongFormat(let m):
                 return FileProblem(m)
-            default:
-                return FileProblem("\(core)")
             }
         }
         return FileProblem(error.localizedDescription)
