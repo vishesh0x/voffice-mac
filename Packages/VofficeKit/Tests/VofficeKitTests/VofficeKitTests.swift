@@ -114,3 +114,60 @@ final class SlideFileTests: XCTestCase {
         XCTAssertEqual(image.height, 36)
     }
 }
+
+final class WorkbookSheetTests: XCTestCase {
+    func testAddDuplicateMoveAndDelete() {
+        let book = Workbook.new()
+        book.set(sheet: 0, row: 0, col: 0, raw: "7")
+        XCTAssertEqual(book.addSheet(after: 0), 1)
+        XCTAssertEqual(book.sheetNames, ["Sheet1", "Sheet2"])
+        let copy = book.duplicateSheet(0)
+        XCTAssertEqual(copy, 1)
+        XCTAssertEqual(book.sheetCount, 3)
+        XCTAssertEqual(book.raw(sheet: 1, row: 0, col: 0), "7")
+        XCTAssertNotEqual(book.sheetNames[1], "Sheet1")
+        book.moveSheet(1, to: 2)
+        XCTAssertEqual(book.raw(sheet: 2, row: 0, col: 0), "7")
+        XCTAssertTrue(book.deleteSheet(2))
+        XCTAssertEqual(book.sheetCount, 2)
+        XCTAssertTrue(book.deleteSheet(1))
+        XCTAssertFalse(book.deleteSheet(0), "the last sheet stays")
+    }
+
+    func testRenameMovesReferencesOnOtherSheets() {
+        let book = Workbook.new()
+        book.addSheet(after: 0)
+        book.set(sheet: 0, row: 0, col: 0, raw: "5")
+        book.set(sheet: 1, row: 0, col: 0, raw: "=Sheet1!A1*2")
+        XCTAssertEqual(book.shown(sheet: 1, row: 0, col: 0), "10")
+        XCTAssertTrue(book.renameSheet(0, to: "Costs 2027"))
+        XCTAssertEqual(book.sheetNames[0], "Costs 2027")
+        XCTAssertTrue(book.raw(sheet: 1, row: 0, col: 0).contains("Costs 2027"))
+        XCTAssertEqual(book.shown(sheet: 1, row: 0, col: 0), "10")
+        XCTAssertFalse(book.canRename(1, to: "Costs 2027"), "two sheets cannot have one name")
+        XCTAssertFalse(book.canRename(1, to: "a/b"))
+    }
+
+    func testUndoSnapshotPutsBackSheetsAndNames() {
+        let book = Workbook.new()
+        book.set(sheet: 0, row: 2, col: 1, raw: "x")
+        let before = book.snapshot()
+        book.addSheet(after: 0)
+        _ = book.renameSheet(0, to: "Main")
+        book.restore(before)
+        XCTAssertEqual(book.sheetNames, ["Sheet1"])
+        XCTAssertEqual(book.raw(sheet: 0, row: 2, col: 1), "x")
+    }
+
+    func testStatsCountSumOfNumbers() {
+        let book = Workbook.new()
+        book.set(sheet: 0, row: 0, col: 0, raw: "2")
+        book.set(sheet: 0, row: 1, col: 0, raw: "3.5")
+        book.set(sheet: 0, row: 2, col: 0, raw: "text")
+        book.set(sheet: 0, row: 3, col: 0, raw: "=A1+A2")
+        let s = book.stats(sheet: 0, rows: 0...9, cols: 0...3)
+        XCTAssertEqual(s.count, 4)
+        XCTAssertEqual(s.numbers, 3)
+        XCTAssertEqual(s.sum, 11, accuracy: 1e-9)
+    }
+}

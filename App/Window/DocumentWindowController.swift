@@ -7,6 +7,15 @@ extension Notification.Name {
     static let vofficeDocumentChanged = Notification.Name("in.visheshraghuvanshi.voffice.documentChanged")
     /// Posted with the document as its object when its notice (guide section 8.5) changes.
     static let vofficeNoticeChanged = Notification.Name("in.visheshraghuvanshi.voffice.noticeChanged")
+    /// Posted with the document as its object when the folio bar's own parts change (a new selection, for example).
+    static let vofficeFolioChanged = Notification.Name("in.visheshraghuvanshi.voffice.folioChanged")
+}
+
+/// A content controller that puts its own parts in the folio bar: a view on the leading side (the sheet tabs) and a
+/// text on the trailing side (selection statistics).
+protocol FolioContributor: AnyObject {
+    var folioAccessory: NSView? { get }
+    var folioTrailing: String { get }
 }
 
 /// One notice for the notice bar: a sentence and an optional button that sends `action` to the document.
@@ -26,6 +35,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     private var observer: NSObjectProtocol?
     private var noticeObserver: NSObjectProtocol?
     private var container: FolioContainer?
+    private var folioObserver: NSObjectProtocol?
+    private weak var contributor: FolioContributor?
 
     init(document: VofficeDocument) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -48,8 +59,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
             split.addSplitViewItem(item)
             sidebarItem = item
         }
-        let content = FolioContainer(content: document.makeContentController(), folio: folio)
+        let contentController = document.makeContentController()
+        let content = FolioContainer(content: contentController, folio: folio)
         container = content
+        if let c = contentController as? FolioContributor {
+            contributor = c
+            _ = contentController.view
+            folio.accessory = c.folioAccessory
+        }
         split.addSplitViewItem(NSSplitViewItem(viewController: content))
         let inspector = NSHostingController(rootView: InspectorView(document: document))
         let item = NSSplitViewItem(inspectorWithViewController: inspector)
@@ -74,6 +91,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         observer = NotificationCenter.default.addObserver(forName: .vofficeDocumentChanged, object: document, queue: .main) { [weak self] _ in
             self?.refreshFolio()
         }
+        folioObserver = NotificationCenter.default.addObserver(forName: .vofficeFolioChanged, object: document, queue: .main) { [weak self] _ in
+            self?.refreshFolio()
+        }
         noticeObserver = NotificationCenter.default.addObserver(forName: .vofficeNoticeChanged, object: document, queue: .main) { [weak self] _ in
             self?.refreshNotice()
         }
@@ -86,6 +106,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let noticeObserver { NotificationCenter.default.removeObserver(noticeObserver) }
+        if let folioObserver { NotificationCenter.default.removeObserver(folioObserver) }
     }
 
     /// Shows the document's notice, or hides the bar.
@@ -109,6 +130,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
             parts.append("last save could not keep \(doc.lastLosses.count) kind\(doc.lastLosses.count == 1 ? "" : "s") of content")
         }
         folio.text = parts.joined(separator: "  ·  ")
+        folio.trailing = contributor?.folioTrailing ?? ""
         window?.subtitle = doc.kindLabel
     }
 
@@ -284,10 +306,13 @@ final class NoticeBar: NSView {
     }
 }
 
-/// The folio bar (guide section 6.3): one line in Paper Mono 11 pt, like the folio line of a printed page.
+/// The folio bar (guide section 6.3): one line in Paper Mono 11 pt, like the folio line of a printed page. A content
+/// view can add a view on the leading side (sheet tabs) and a text on the trailing side (selection statistics).
 final class FolioBar: NSView {
     private let label = NSTextField(labelWithString: "")
+    private let trailingLabel = NSTextField(labelWithString: "")
     private let rule = NSBox()
+    private let stack = NSStackView()
 
     var text: String {
         get { label.stringValue }
@@ -297,30 +322,66 @@ final class FolioBar: NSView {
         }
     }
 
+    var trailing: String {
+        get { trailingLabel.stringValue }
+        set {
+            trailingLabel.stringValue = newValue
+            trailingLabel.isHidden = newValue.isEmpty
+            trailingLabel.setAccessibilityLabel(newValue.isEmpty ? nil : "Selection: \(newValue)")
+        }
+    }
+
+    /// The view on the leading side, before the text.
+    var accessory: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let accessory {
+                stack.insertArrangedSubview(accessory, at: 0)
+                stack.setCustomSpacing(18, after: accessory)
+            }
+        }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
-        label.font = BrandFont.data
-        label.textColor = Palette.inkSecondary
-        label.lineBreakMode = .byTruncatingTail
-        label.translatesAutoresizingMaskIntoConstraints = false
+        for l in [label, trailingLabel] {
+            l.font = BrandFont.data
+            l.textColor = Palette.inkSecondary
+            l.lineBreakMode = .byTruncatingTail
+        }
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        trailingLabel.setContentHuggingPriority(.required, for: .horizontal)
+        trailingLabel.isHidden = true
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        stack.addArrangedSubview(label)
+        stack.addArrangedSubview(spacer)
+        stack.addArrangedSubview(trailingLabel)
         rule.boxType = .custom
         rule.borderWidth = 0
         rule.fillColor = Palette.rule
         rule.translatesAutoresizingMaskIntoConstraints = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rule)
-        addSubview(label)
+        addSubview(stack)
         NSLayoutConstraint.activate([
             rule.topAnchor.constraint(equalTo: topAnchor),
             rule.leadingAnchor.constraint(equalTo: leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: trailingAnchor),
             rule.heightAnchor.constraint(equalToConstant: 1),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 0.5),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: rule.bottomAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
+        setAccessibilityElement(false)
+        setAccessibilityRole(.group)
         setAccessibilityLabel("Document status")
+        label.setAccessibilityLabel("Document status")
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
