@@ -75,6 +75,23 @@ final class SlidesDocument: VofficeDocument {
 
     override func makeSidebarController() -> NSViewController? { SlideNavigatorController(document: self) }
 
+    /// Speaker notes of a slide, as one undoable step.
+    func setNotes(slide i: Int, old: String, new: String, handle: DeckHandle) {
+        handle.setNotes(slide: Int32(i), text: new)
+        undoManager?.registerUndo(withTarget: self) { doc in doc.setNotes(slide: i, old: new, new: old, handle: handle) }
+        undoManager?.setActionName("Notes")
+        deckChanged()
+    }
+
+    /// The text of paragraphs of a shape (by their reference ids), as one undoable step.
+    func setTexts(_ texts: [Int64: String], old: [Int64: String]) {
+        guard let handle = slides?.handle else { return }
+        for (ref, text) in texts { handle.setText(refId: ref, text: text) }
+        undoManager?.registerUndo(withTarget: self) { doc in doc.setTexts(old, old: texts) }
+        undoManager?.setActionName("Typing")
+        deckChanged()
+    }
+
     override func makeWindowControllers() {
         // A new untitled presentation has no file to read: it starts with one title slide.
         if slides == nil { slides = try? SlideFile.new() }

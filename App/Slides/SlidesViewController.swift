@@ -1,10 +1,13 @@
 import AppKit
+import SwiftUI
 import VofficeKit
 
 /// The slide canvas: the selected slide on the desk, fitted with 32 pt around it (guide section 10.3).
-final class SlidesViewController: NSViewController {
+final class SlidesViewController: NSViewController, NSTextViewDelegate {
     let document: SlidesDocument
     let canvas = SlideCanvasView()
+    let notes = NSTextView(usingTextLayoutManager: true)
+    let notesScroll = NSScrollView()
 
     init(document: SlidesDocument) {
         self.document = document
@@ -14,15 +17,64 @@ final class SlidesViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
-        view = canvas
+        let split = NSSplitView()
+        split.isVertical = false
+        split.dividerStyle = .thin
         canvas.document = document
+        notes.isRichText = false
+        notes.font = BrandFont.font(BrandFont.atkinson, size: 13, weight: 400)
+        notes.textContainerInset = NSSize(width: 12, height: 10)
+        notes.delegate = self
+        notes.isAutomaticQuoteSubstitutionEnabled = true
+        notes.setAccessibilityLabel("Presenter notes")
+        notes.autoresizingMask = [.width]
+        notesScroll.documentView = notes
+        notesScroll.hasVerticalScroller = true
+        notesScroll.autohidesScrollers = true
+        split.addArrangedSubview(canvas)
+        split.addArrangedSubview(notesScroll)
+        split.setHoldingPriority(.defaultLow, forSubviewAt: 0)
+        split.setHoldingPriority(.defaultHigh, forSubviewAt: 1)
+        notesScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
+        split.autosaveName = "VofficeSlidesNotes"
+        view = split
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .vofficeSlideSelected, object: document)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .vofficeDocumentChanged, object: document)
+        refresh()
     }
 
     @objc func refresh() {
         canvas.needsDisplay = true
         canvas.updateAccessibility()
+        let i = document.currentSlide
+        let text = document.deck.slides.indices.contains(i) ? document.deck.slides[i].notes : ""
+        if notes.string != text, view.window?.firstResponder !== notes { notes.string = text }
+    }
+
+    /// View > Show Presenter Notes.
+    @objc func togglePresenterNotes(_ sender: Any?) {
+        notesScroll.isHidden.toggle()
+    }
+
+    private var notesPending = false
+
+    func textDidChange(_ notification: Notification) {
+        guard !notesPending else { return }
+        notesPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.commitNotes() }
+    }
+
+    func textDidEndEditing(_ notification: Notification) { commitNotes() }
+
+    /// Writes the notes of the current slide into the deck, as one undoable step.
+    func commitNotes() {
+        notesPending = false
+        let i = document.currentSlide
+        guard document.deck.slides.indices.contains(i), let handle = document.slides?.handle else { return }
+        let old = document.deck.slides[i].notes
+        let new = notes.string
+        guard old != new else { return }
+        document.setNotes(slide: i, old: old, new: new, handle: handle)
     }
 
     // Slide > Next Slide and Previous Slide (Page Down and Page Up).
@@ -36,7 +88,18 @@ final class SlidesViewController: NSViewController {
 }
 
 final class SlideCanvasView: NSView {
-    weak var document: SlidesDocument?
+    weak var document: SlidesDocument? {
+        didSet {
+            if let document {
+                NotificationCenter.default.addObserver(self, selector: #selector(slideSelected), name: .vofficeSlideSelected, object: document)
+            }
+        }
+    }
+    /// The shape selected on the slide (an index into its shapes).
+    var selectedShape: Int? { didSet { needsDisplay = true } }
+    private var popover: NSPopover?
+
+    @objc private func slideSelected() { selectedShape = nil }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -83,6 +146,67 @@ final class SlideCanvasView: NSView {
         ctx.restoreGState()
         Palette.rule.setStroke()
         NSBezierPath(rect: rect.insetBy(dx: -0.5, dy: -0.5)).stroke()
+        if let i = selectedShape, let box = shapeRect(i) {
+            // System-style handles: 8 pt white squares with an accent edge.
+            NSColor.controlAccentColor.setStroke()
+            let frame = NSBezierPath(rect: box)
+            frame.lineWidth = 1
+            frame.stroke()
+            for x in [box.minX, box.midX, box.maxX] {
+                for y in [box.minY, box.midY, box.maxY] where !(x == box.midX && y == box.midY) {
+                    let handle = NSRect(x: x - 4, y: y - 4, width: 8, height: 8)
+                    NSColor.white.setFill()
+                    handle.fill()
+                    NSBezierPath(rect: handle).stroke()
+                }
+            }
+        }
+    }
+
+    /// A shape's box in the view.
+    func shapeRect(_ i: Int) -> NSRect? {
+        guard let document, document.deck.slides.indices.contains(document.currentSlide) else { return nil }
+        let shapes = document.deck.slides[document.currentSlide].shapes
+        guard shapes.indices.contains(i) else { return nil }
+        let s = shapes[i], r = slideRect()
+        return NSRect(x: r.minX + CGFloat(s.x) * r.width, y: r.minY + CGFloat(s.y) * r.height,
+                      width: CGFloat(s.w) * r.width, height: CGFloat(s.h) * r.height)
+    }
+
+    /// The top shape under a point.
+    func shapeAt(_ p: NSPoint) -> Int? {
+        guard let document, document.deck.slides.indices.contains(document.currentSlide) else { return nil }
+        let count = document.deck.slides[document.currentSlide].shapes.count
+        for i in stride(from: count - 1, through: 0, by: -1) {
+            if let r = shapeRect(i), r.insetBy(dx: -3, dy: -3).contains(p) { return i }
+        }
+        return nil
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let p = convert(event.locationInWindow, from: nil)
+        selectedShape = shapeAt(p)
+        if event.clickCount == 2, let i = selectedShape { editText(i) }
+    }
+
+    /// Edits the text of a shape, one field for each paragraph (as on Android), in a popover beside it.
+    func editText(_ i: Int) {
+        guard let document, let box = shapeRect(i) else { return }
+        let shape = document.deck.slides[document.currentSlide].shapes[i]
+        let lines = shape.lines.compactMap { l in l.refId.map { (ref: $0, text: l.text) } }
+        guard !lines.isEmpty else { NSSound.beep(); return }
+        let editor = SlideTextEditor(lines: lines.map { SlideTextEditor.Line(ref: $0.ref, text: $0.text) }) { [weak self] changed in
+            self?.popover?.close()
+            let old = Dictionary(uniqueKeysWithValues: lines.map { ($0.ref, $0.text) })
+            let new = changed.filter { old[$0.key] != $0.value }
+            if !new.isEmpty { document.setTexts(new, old: old.filter { new[$0.key] != nil }) }
+        }
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.contentViewController = NSHostingController(rootView: editor)
+        pop.show(relativeTo: box, of: self, preferredEdge: .maxX)
+        popover = pop
     }
 
     func updateAccessibility() {
@@ -228,5 +352,41 @@ extension NSLayoutConstraint {
     func withPriority(_ p: NSLayoutConstraint.Priority) -> NSLayoutConstraint {
         priority = p
         return self
+    }
+}
+
+/// The text of one shape, a field for each paragraph. Done (Return) writes the changes; Esc closes with none.
+struct SlideTextEditor: View {
+    struct Line: Identifiable {
+        let ref: Int64
+        var text: String
+        var id: Int64 { ref }
+    }
+
+    @State var lines: [Line]
+    let onDone: ([Int64: String]) -> Void
+
+    init(lines: [Line], onDone: @escaping ([Int64: String]) -> Void) {
+        _lines = State(initialValue: lines)
+        self.onDone = onDone
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach($lines) { $line in
+                TextField("Text", text: $line.text, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...6)
+            }
+            HStack {
+                Spacer()
+                Button("Done") {
+                    onDone(Dictionary(uniqueKeysWithValues: lines.map { ($0.ref, $0.text) }))
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(12)
+        .frame(width: 320)
     }
 }
