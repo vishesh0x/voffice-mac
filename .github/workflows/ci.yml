@@ -1,0 +1,42 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - name: Tools
+        run: |
+          sw_vers
+          xcodebuild -version
+          brew install xcodegen
+          cd voffice-core/rust && (rustup show active-toolchain || rustup toolchain install)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: voffice-core/rust
+      - name: Core library and Swift bindings (debug, Apple silicon and Intel)
+        run: CORE_PROFILE=debug scripts/build-core.sh
+      - name: VofficeKit tests
+        run: swift test --package-path Packages/VofficeKit
+      - name: Build the app
+        run: |
+          xcodegen generate
+          set -o pipefail
+          xcodebuild -project Voffice.xcodeproj -scheme Voffice -configuration Debug -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tail -n 200
+      - name: Upload the app
+        if: success()
+        uses: actions/upload-artifact@v6
+        with:
+          name: Voffice-debug-app
+          path: ~/Library/Developer/Xcode/DerivedData/Voffice-*/Build/Products/Debug/Voffice.app
+          if-no-files-found: warn
