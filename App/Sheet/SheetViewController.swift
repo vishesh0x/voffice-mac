@@ -58,6 +58,9 @@ final class SheetViewController: NSViewController, FolioContributor {
         NotificationCenter.default.addObserver(grid, selector: #selector(SheetGridView.scrolled), name: NSView.boundsDidChangeNotification,
                                                object: scroll.contentView)
         tabs.orientation = .horizontal
+        tabs.setAccessibilityElement(true)
+        tabs.setAccessibilityRole(.radioGroup)
+        tabs.setAccessibilityLabel("Sheets")
         tabs.spacing = 14
         tabs.alignment = .centerY
         let rule1 = hairline()
@@ -393,8 +396,10 @@ final class SheetTab: NSButton {
         contentTintColor = active ? Palette.ink : Palette.inkSecondary
         target = self
         action = #selector(pick)
-        setAccessibilityLabel("Sheet \(title)")
-        setAccessibilityValue(active ? "selected" : "")
+        // VoiceOver: the tabs are a group of radio buttons named Sheets; the active tab has the value 1 (review 1, R2-16).
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(title)
+        setAccessibilityValue(active ? 1 : 0)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -488,11 +493,12 @@ final class SheetGridView: NSView {
         hiddenCols = Set(engine.hiddenCols())
         rowCount = max(Int(engine.rows()) + 100, 200)
         colCount = max(Int(engine.cols()) + 26, 52)
-        var w = Self.headerW
-        for c in 0..<colCount { w += colWidth(c) }
-        var h = Self.headerH
-        for r in 0..<rowCount { h += rowHeight(r) }
-        setFrameSize(NSSize(width: w, height: h))
+        // Where each column and row starts, so a position is a look-up and a hit test a binary search (review 1, R2-17).
+        colStarts = [Self.headerW]
+        for c in 0..<colCount { colStarts.append(colStarts[c] + colWidth(c)) }
+        rowStarts = [Self.headerH]
+        for r in 0..<rowCount { rowStarts.append(rowStarts[r] + rowHeight(r)) }
+        setFrameSize(NSSize(width: colStarts[colCount], height: rowStarts[rowCount]))
         needsDisplay = true
     }
 
@@ -506,16 +512,22 @@ final class SheetGridView: NSView {
         return min(max(heights[UInt32(r)] ?? Self.defaultH, 8), 420)
     }
 
-    func colX(_ c: Int) -> CGFloat {
-        var x = Self.headerW
-        for i in 0..<c { x += colWidth(i) }
-        return x
-    }
+    private var colStarts: [CGFloat] = [SheetGridView.headerW]
+    private var rowStarts: [CGFloat] = [SheetGridView.headerH]
 
-    func rowY(_ r: Int) -> CGFloat {
-        var y = Self.headerH
-        for i in 0..<r { y += rowHeight(i) }
-        return y
+    func colX(_ c: Int) -> CGFloat { colStarts[max(0, min(c, colStarts.count - 1))] }
+
+    func rowY(_ r: Int) -> CGFloat { rowStarts[max(0, min(r, rowStarts.count - 1))] }
+
+    /// The index whose span holds `v` in a list of starts (the last start is the end), or -1.
+    private static func index(of v: CGFloat, in starts: [CGFloat]) -> Int {
+        guard starts.count > 1, v >= starts[0], v < starts[starts.count - 1] else { return -1 }
+        var lo = 0, hi = starts.count - 1
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2
+            if starts[mid] <= v { lo = mid } else { hi = mid }
+        }
+        return lo
     }
 
     @objc func scrolled() { needsDisplay = true }
@@ -666,16 +678,8 @@ final class SheetGridView: NSView {
     func cellAt(_ p: NSPoint) -> (Int, Int)? {
         let visible = visibleRect
         if p.x < visible.minX + Self.headerW || p.y < visible.minY + Self.headerH { return nil }
-        var x = Self.headerW, col = -1
-        for c in 0..<colCount {
-            x += colWidth(c)
-            if p.x < x { col = c; break }
-        }
-        var y = Self.headerH, row = -1
-        for r in 0..<rowCount {
-            y += rowHeight(r)
-            if p.y < y { row = r; break }
-        }
+        let col = Self.index(of: p.x, in: colStarts)
+        let row = Self.index(of: p.y, in: rowStarts)
         return row >= 0 && col >= 0 ? (row, col) : nil
     }
 
