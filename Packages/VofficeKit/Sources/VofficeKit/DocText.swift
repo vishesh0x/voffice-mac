@@ -115,9 +115,8 @@ public final class DocText {
                 out.append(NSAttributedString(string: "\n", attributes: paraBreakAttributes(i, p)))
             }
         }
-        if !doc.footnotes.isEmpty {
-            out.append(footnotes())
-        }
+        // Footnotes stay in the model (`doc.footnotes`); the editor does not show them yet, so they are never read
+        // back as body text.
         return out
     }
 
