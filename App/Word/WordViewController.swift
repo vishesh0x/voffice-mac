@@ -122,10 +122,16 @@ final class WordViewController: NSViewController, NSTextViewDelegate {
 
     /// Puts other paragraphs in the model, draws them, and registers the way back for Undo.
     func replaceParagraphs(before: [DocPara], after: [DocPara], name: String) {
+        // Keep the selection and the scroll position (review 1, R2-15).
         let selection = textView.selectedRange()
+        let origin = scroll.contentView.bounds.origin
         document.file.doc.paras = after
         reload()
-        textView.setSelectedRange(NSRange(location: min(selection.location, textView.string.utf16.count), length: 0))
+        let length = textView.string.utf16.count
+        let start = min(selection.location, length)
+        textView.setSelectedRange(NSRange(location: start, length: min(selection.length, length - start)))
+        scroll.contentView.scroll(to: origin)
+        scroll.reflectScrolledClipView(scroll.contentView)
         document.undoManager?.registerUndo(withTarget: self) { vc in vc.replaceParagraphs(before: after, after: before, name: name) }
         document.undoManager?.setActionName(name)
         NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
