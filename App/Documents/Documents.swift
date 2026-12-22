@@ -7,6 +7,8 @@ import VofficeKit
 final class WordDocument: VofficeDocument {
     override class var family: DocumentFamily { .document }
     var file = WordFile.new()
+    /// Reads the editor's text back into `file` (set by the editor; called before every save).
+    var editorSync: (() -> Void)?
 
     override func read(_ data: Data, name: String) throws {
         file = try WordFile.read(data, name: name)
@@ -14,7 +16,8 @@ final class WordDocument: VofficeDocument {
     }
 
     override func write(ofType typeName: String) throws -> Data {
-        try file.write(name: hintName(forType: typeName))
+        if Thread.isMainThread { editorSync?() } else { DispatchQueue.main.sync { editorSync?() } }
+        return try file.write(name: hintName(forType: typeName))
     }
 
     override func makeContentController() -> NSViewController { WordViewController(document: self) }

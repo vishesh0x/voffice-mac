@@ -3,7 +3,7 @@ import VofficeKit
 
 /// A word-processing document as one page-wide column of paper on the desk (the "web layout" of Android, at the page's
 /// own width and margins). The text is AppKit text, so selection, look up, services and VoiceOver come from the system.
-final class WordViewController: NSViewController {
+final class WordViewController: NSViewController, NSTextViewDelegate {
     let document: WordDocument
     let scroll = NSScrollView()
     let column = PaperColumnView()
@@ -29,7 +29,11 @@ final class WordViewController: NSViewController {
         scroll.maxMagnification = 4
         scroll.documentView = column
         column.textView = textView
-        textView.isEditable = false
+        textView.isEditable = true
+        textView.delegate = self
+        textView.isContinuousSpellCheckingEnabled = true
+        textView.usesFontPanel = true
+        textView.usesRuler = false
         textView.isSelectable = true
         textView.isRichText = true
         textView.importsGraphics = true
@@ -44,6 +48,53 @@ final class WordViewController: NSViewController {
         textView.setAccessibilityLabel("Document text")
         view = scroll
         reload()
+        document.editorSync = { [weak self] in self?.syncModel() }
+    }
+
+    // MARK: Editing
+
+    private var syncPending = false
+
+    /// Pictures, tables and text boxes are drawn as blocks; the text editor does not change them, and does not join
+    /// them to the text around them.
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        guard let storage = textView.textStorage else { return true }
+        let string = storage.string as NSString
+        func isBlock(_ i: Int) -> Bool {
+            guard i >= 0, i < storage.length else { return false }
+            return (storage.attribute(.vofficeParaInfo, at: i, effectiveRange: nil) as? ParaInfo)?.isBlock == true
+        }
+        var allowed = true
+        if range.length == 0 {
+            // Before a block only a line end may be typed, at the start of its line (a new paragraph above it).
+            if isBlock(range.location) {
+                let lineStart = string.paragraphRange(for: range).location
+                allowed = replacementString == "\n" && lineStart == range.location
+            }
+        } else {
+            storage.enumerateAttribute(.vofficeParaInfo, in: range) { value, _, stop in
+                if (value as? ParaInfo)?.isBlock == true { allowed = false; stop.pointee = true }
+            }
+            // Deleting the line end before a block would join the block to this paragraph.
+            if allowed, isBlock(NSMaxRange(range)), string.character(at: NSMaxRange(range) - 1) == 0x0A { allowed = false }
+        }
+        if !allowed { NSSound.beep() }
+        return allowed
+    }
+
+    func textDidChange(_ notification: Notification) {
+        if syncPending { return }
+        syncPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.syncModel() }
+        column.layoutPaper()
+    }
+
+    /// Reads the edited text back into the document's paragraphs.
+    func syncModel() {
+        syncPending = false
+        guard let storage = textView.textStorage else { return }
+        document.file.doc.paras = DocTextReader.paras(from: storage, doc: document.file.doc)
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
     }
 
     /// Lays the document out again from the model.

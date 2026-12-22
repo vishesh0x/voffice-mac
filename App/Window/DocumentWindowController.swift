@@ -89,7 +89,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         window?.subtitle = doc.kindLabel
     }
 
-    func windowDidUpdate(_ notification: Notification) {}
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { document?.undoManager }
 
     override func windowTitle(forDocumentDisplayName displayName: String) -> String { displayName }
 
