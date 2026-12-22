@@ -150,6 +150,18 @@ final class WordViewController: NSViewController, NSTextViewDelegate {
         column.layoutPaper()
     }
 
+    /// The first layout fits the page to the window's width, between 50 % and 125 %, with 48 pt of desk at each side
+    /// (review 2, L3).
+    private var fitted = false
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        guard !fitted, scroll.bounds.width > 200 else { return }
+        fitted = true
+        let fit = (scroll.bounds.width - 96) / max(column.pageWidth, 1)
+        scroll.magnification = min(1.25, max(0.5, fit))
+    }
+
     @objc func zoomIn(_ sender: Any?) { scroll.animator().magnification = min(scroll.magnification * 1.25, 4) }
     @objc func zoomOut(_ sender: Any?) { scroll.animator().magnification = max(scroll.magnification / 1.25, 0.25) }
     @objc func zoomActual(_ sender: Any?) { scroll.animator().magnification = 1 }

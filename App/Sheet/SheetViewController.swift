@@ -7,7 +7,7 @@ final class SheetViewController: NSViewController, FolioContributor {
     let document: SheetDocument
     let grid: SheetGridView
     let scroll = NSScrollView()
-    let nameBox = NSTextField(labelWithString: "A1")
+    let nameBox = NSTextField(string: "A1")
     let formula = NSTextField(string: "")
     let tabs = NSStackView()
 
@@ -22,15 +22,21 @@ final class SheetViewController: NSViewController, FolioContributor {
     override func loadView() {
         let root = NSView()
         let bar = NSView()
-        nameBox.font = BrandFont.dataLarge
+        // The name box: type B12 or A1:C9 and press Return to go there (review 2, L4; guide 10.2). Both fields use the
+        // default rounded look, so they sit well under the macOS 26 toolbar.
+        nameBox.font = BrandFont.font(BrandFont.paperMono, size: 13, weight: 500)
         nameBox.textColor = Palette.ink
+        nameBox.bezelStyle = .roundedBezel
+        nameBox.alignment = .center
+        nameBox.target = self
+        nameBox.action = #selector(goToReference(_:))
         nameBox.setAccessibilityLabel("Cell reference")
         formula.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
         formula.isEditable = true
         formula.isSelectable = true
         formula.target = self
         formula.action = #selector(commitFormulaBar(_:))
-        formula.bezelStyle = .squareBezel
+        formula.bezelStyle = .roundedBezel
         formula.setAccessibilityLabel("Formula")
         let fx = NSTextField(labelWithString: "fx")
         fx.font = NSFont.systemFont(ofSize: 12, weight: .medium)
@@ -94,6 +100,18 @@ final class SheetViewController: NSViewController, FolioContributor {
         b.borderWidth = 0
         b.fillColor = Palette.rule
         return b
+    }
+
+    /// Return in the name box: selects the cell or range typed (A1, $B$2, A1:C9).
+    @objc func goToReference(_ sender: Any?) {
+        let r = sheetParseRangeRef(s: nameBox.stringValue)
+        guard r.count == 4 else {
+            NSSound.beep()
+            selectionChanged()
+            return
+        }
+        grid.selectRange(top: Int(r[0]), left: Int(r[1]), bottom: Int(r[2]), right: Int(r[3]))
+        view.window?.makeFirstResponder(grid)
     }
 
     /// Return in the formula bar: the typed text goes into the selected cell.
@@ -615,6 +633,13 @@ final class SheetGridView: NSView {
             if p.y < y { row = r; break }
         }
         return row >= 0 && col >= 0 ? (row, col) : nil
+    }
+
+    /// Selects a range with its top left cell active (the name box).
+    func selectRange(top: Int, left: Int, bottom: Int, right: Int) {
+        select(bottom, right)
+        anchor = selected
+        select(top, left, extend: true)
     }
 
     /// Selects one cell, or with `extend` the range from the anchor to this cell (Shift).
