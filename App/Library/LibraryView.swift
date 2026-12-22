@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 import VofficeKit
@@ -25,7 +26,10 @@ final class LibraryWindowController: NSWindowController {
 struct LibraryFile: Identifiable, Hashable {
     let url: URL
     let name: String
+    /// The folder as Finder names it ("Documents", "iCloud Drive › Work").
     let folder: String
+    /// The full folder path, for the tooltip.
+    let folderPath: String
     let size: Int64
     let modified: Date
     let family: DocumentFamily?
@@ -34,11 +38,52 @@ struct LibraryFile: Identifiable, Hashable {
     init(url: URL) {
         self.url = url
         name = url.lastPathComponent
-        folder = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+        let parent = url.deletingLastPathComponent()
+        folder = FolderName.display(parent)
+        folderPath = parent.path
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         size = Int64(values?.fileSize ?? 0)
         modified = values?.contentModificationDate ?? .distantPast
         family = FileFormat(formatVariant(ext: formatExt(name: url.lastPathComponent)) ?? formatExt(name: url.lastPathComponent)).family
+    }
+
+    /// The kind ink: the family's, else documents for text and code, the picture ink for pictures, and inkSecondary
+    /// for a file that Voffice cannot open.
+    var ink: NSColor {
+        if let family { return Palette.kind(family) }
+        if let type = UTType(filenameExtension: url.pathExtension) {
+            if type.conforms(to: .image) { return Palette.kindImage }
+            if type.conforms(to: .text) || type.conforms(to: .sourceCode) { return Palette.kind(.document) }
+        }
+        return Palette.inkSecondary
+    }
+
+    /// "1 KB", "86 KB", "4.1 MB" (no bytes: Finder's list view rounds small files up to 1 KB too).
+    var sizeText: String {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        f.allowedUnits = [.useKB, .useMB, .useGB]
+        return f.string(fromByteCount: max(size, 1))
+    }
+}
+
+/// Folder names the way Finder shows them. In the sandbox, NSHomeDirectory() is the app's container, so the real home
+/// folder comes from the user database.
+enum FolderName {
+    static let home: String = {
+        if let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir { return String(cString: dir) }
+        return NSHomeDirectory()
+    }()
+
+    static func display(_ folder: URL) -> String {
+        let path = folder.standardizedFileURL.path
+        let cloud = home + "/Library/Mobile Documents/com~apple~CloudDocs"
+        func parts(_ rest: Substring) -> String { rest.split(separator: "/").joined(separator: " › ") }
+        if path == cloud { return "iCloud Drive" }
+        if path.hasPrefix(cloud + "/") { return "iCloud Drive › " + parts(path.dropFirst(cloud.count + 1)) }
+        if path == home { return "Home" }
+        if path.hasPrefix(home + "/") { return parts(path.dropFirst(home.count + 1)) }
+        return path
     }
 }
 
@@ -55,16 +100,18 @@ final class LibraryModel: ObservableObject {
         var id: String { title }
     }
 
-    /// The recent files in day groups, newest first ("TODAY · 22 DEC").
+    /// The recent files in day groups, newest first: "TODAY · 22 DEC", "YESTERDAY · 21 DEC", "28 NOV", "20 AUG 2025".
     var groups: [DayGroup] {
         let cal = Calendar.current
         let byDay = Dictionary(grouping: recents) { cal.startOfDay(for: $0.modified) }
         return byDay.keys.sorted(by: >).map { day in
-            let date = day.formatted(.dateTime.day().month(.abbreviated)).uppercased()
+            let sameYear = cal.component(.year, from: day) == cal.component(.year, from: Date())
+            let date = (sameYear ? day.formatted(.dateTime.day().month(.abbreviated))
+                                 : day.formatted(.dateTime.day().month(.abbreviated).year())).uppercased()
             let title: String
             if cal.isDateInToday(day) { title = "TODAY · \(date)" }
             else if cal.isDateInYesterday(day) { title = "YESTERDAY · \(date)" }
-            else { title = day.formatted(.dateTime.weekday(.wide).day().month(.abbreviated)).uppercased() }
+            else { title = date }
             return DayGroup(title: title, files: (byDay[day] ?? []).sorted { $0.modified > $1.modified })
         }
     }
@@ -160,31 +207,107 @@ struct EmptyRecents: View {
     }
 }
 
+/// The selection look of content lists (review 3, S2): a quiet ink fill, and a 2 pt vermilion edge while the list
+/// has focus in the key window. Never a block of accent colour.
+struct QuietSelection: View {
+    let selected: Bool
+    let focused: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.controlActiveState) private var active
+
+    var body: some View {
+        if selected {
+            let live = focused && active != .inactive
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(live ? Color.ink.opacity(scheme == .dark ? 0.12 : 0.10) : Color.rule.opacity(0.4))
+                if live {
+                    UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 6).fill(Color.vermilion).frame(width: 2)
+                }
+            }
+        } else {
+            Color.clear
+        }
+    }
+}
+
 /// The list view of the Library (guide 9): one row per file, day group headers, numbers right-aligned in Paper Mono.
+/// Drawn by hand (not a List) so that the selection is quiet; the keys follow Finder's list view.
 struct RecentsList: View {
     @ObservedObject var model: LibraryModel
     @Binding var selection: Set<URL>
+    @FocusState private var focused: Bool
+    @State private var anchor: URL?
+
+    private var flat: [URL] { model.groups.flatMap { $0.files.map(\.url) } }
 
     var body: some View {
-        List(selection: $selection) {
-            ForEach(model.groups) { group in
-                Section {
-                    ForEach(group.files) { file in
-                        FileRow(file: file)
-                            .tag(file.url)
-                            .contextMenu {
-                                Button("Open") { open([file.url]) }
-                                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
-                            }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(model.groups) { group in
+                        Text(group.title).font(.vLabel).tracking(0.6).foregroundStyle(Color.inkSecondary)
+                            .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 6)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(group.files) { file in
+                            let isSelected = selection.contains(file.url)
+                            FileRow(file: file)
+                                .padding(.horizontal, 10)
+                                .background(QuietSelection(selected: isSelected, focused: focused))
+                                .padding(.horizontal, 10)
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) { open([file.url]) }
+                                .onTapGesture { click(file.url) }
+                                .id(file.url)
+                                .contextMenu {
+                                    Button("Open") { open(selection.contains(file.url) ? Array(selection) : [file.url]) }
+                                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+                                }
+                                .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+                                .accessibilityAction { open([file.url]) }
+                        }
                     }
-                } header: {
-                    Text(group.title).font(.vLabel).tracking(0.6).foregroundStyle(Color.inkSecondary)
                 }
+                .padding(.bottom, 16)
             }
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onKeyPress(.downArrow) { move(1, proxy); return .handled }
+            .onKeyPress(.upArrow) { move(-1, proxy); return .handled }
+            .onKeyPress(.return) { open(flat.filter(selection.contains)); return .handled }
+            .onKeyPress(keys: ["a"]) { press in
+                guard press.modifiers.contains(.command) else { return .ignored }
+                selection = Set(flat)
+                return .handled
+            }
+            .onAppear { focused = true }
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        .contextMenu(forSelectionType: URL.self) { _ in EmptyView() } primaryAction: { urls in open(Array(urls)) }
+    }
+
+    /// A click selects one file; Cmd adds or removes it; Shift selects the range from the last click.
+    private func click(_ url: URL) {
+        focused = true
+        let mods = NSEvent.modifierFlags
+        if mods.contains(.command) {
+            if selection.contains(url) { selection.remove(url) } else { selection.insert(url) }
+            anchor = url
+        } else if mods.contains(.shift), let anchor, let a = flat.firstIndex(of: anchor), let b = flat.firstIndex(of: url) {
+            selection = Set(flat[min(a, b)...max(a, b)])
+        } else {
+            selection = [url]
+            anchor = url
+        }
+    }
+
+    private func move(_ step: Int, _ proxy: ScrollViewProxy) {
+        let list = flat
+        guard !list.isEmpty else { return }
+        let current = anchor.flatMap { list.firstIndex(of: $0) } ?? (step > 0 ? -1 : list.count)
+        let next = list[max(0, min(list.count - 1, current + step))]
+        selection = [next]
+        anchor = next
+        proxy.scrollTo(next)
     }
 
     func open(_ urls: [URL]) {
@@ -196,31 +319,88 @@ struct RecentsList: View {
     }
 }
 
+/// A small white page (white in both modes: it is the document, guide 5.4) with the kind ink as a 3 pt spine, and
+/// the real first page from Quick Look when it is there.
+struct PageThumbnail: View {
+    let url: URL?
+    let ink: NSColor
+    var corner: CGFloat = 2
+    var preview: NSImage? = nil
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: corner).fill(Color.white)
+            if let shown = preview ?? image {
+                Image(nsImage: shown).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                    .clipShape(RoundedRectangle(cornerRadius: corner))
+            } else {
+                PageLines().padding(EdgeInsets(top: 6, leading: 7, bottom: 6, trailing: 4))
+            }
+            RoundedRectangle(cornerRadius: corner).stroke(Color.rule, lineWidth: 1)
+            Rectangle().fill(Color(nsColor: ink)).frame(width: 3)
+        }
+        .task(id: url) { await load() }
+        .accessibilityHidden(true)
+    }
+
+    private func load() async {
+        guard preview == nil, let url else { return }
+        if let cached = ThumbnailCache.shared.object(forKey: url as NSURL) {
+            image = cached
+            return
+        }
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 56, height: 72),
+                                                   scale: NSScreen.main?.backingScaleFactor ?? 2,
+                                                   representationTypes: .thumbnail)
+        guard let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else { return }
+        ThumbnailCache.shared.setObject(rep.nsImage, forKey: url as NSURL)
+        image = rep.nsImage
+    }
+}
+
+enum ThumbnailCache {
+    static let shared = NSCache<NSURL, NSImage>()
+}
+
+/// Grey text lines on a page that has no picture yet, so it reads as a page (review 3, S3).
+struct PageLines: View {
+    var count = 5
+
+    var body: some View {
+        GeometryReader { g in
+            let widths: [CGFloat] = [0.9, 0.75, 0.85, 0.6, 0.8, 0.7, 0.88]
+            let gap = max(2, g.size.height / CGFloat(count * 3))
+            VStack(alignment: .leading, spacing: gap) {
+                ForEach(0..<count, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 1).fill(Color(red: 0xD8 / 255, green: 0xD3 / 255, blue: 0xC8 / 255))
+                        .frame(width: g.size.width * widths[i % widths.count], height: max(1.5, gap * 0.9))
+                }
+            }
+        }
+    }
+}
+
 struct FileRow: View {
     let file: LibraryFile
     @AppStorage(Prefs.listTextSize) private var textSize = 1
 
     var body: some View {
         HStack(spacing: 10) {
-            // The kind ink as a 3 pt spine on a small page (guide 5.4).
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 2).fill(Color.card)
-                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.rule, lineWidth: 1))
-                Rectangle().fill(Color(nsColor: Palette.kind(file.family))).frame(width: 3)
-            }
-            .frame(width: 28, height: 36)
-            .accessibilityHidden(true)
+            PageThumbnail(url: file.url, ink: file.ink)
+                .frame(width: 28, height: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.name).font(.vListName(textSize)).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.middle)
                 Text(file.folder).font(.vListData(textSize)).foregroundStyle(Color.inkSecondary).lineLimit(1).truncationMode(.head)
+                    .help(file.folderPath)
             }
             Spacer(minLength: 12)
-            Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+            Text(file.sizeText)
                 .font(.vListData(textSize)).foregroundStyle(Color.inkSecondary).frame(width: 72, alignment: .trailing)
             Text(ShortDate.string(file.modified))
                 .font(.vListData(textSize)).foregroundStyle(Color.inkSecondary).frame(width: 72, alignment: .trailing)
         }
-        .frame(height: 44)
+        .frame(height: 48)
         .accessibilityElement(children: .combine)
     }
 }
@@ -243,28 +423,36 @@ struct TemplateChooser: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Choose a Template").font(.vHeading1).foregroundStyle(Color.ink)
             HStack(alignment: .top, spacing: 16) {
-                List(selection: Binding(get: { family }, set: { if let f = $0 { family = f; template = "blank" } })) {
+                VStack(alignment: .leading, spacing: 2) {
                     ForEach([DocumentFamily.document, .sheet, .slides], id: \.self) { f in
-                        HStack {
-                            Circle().fill(Color(nsColor: Palette.kind(f))).frame(width: 8, height: 8)
-                            Text(DocumentFactory.label(f))
+                        Button {
+                            family = f
+                            template = "blank"
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(Color(nsColor: Palette.kind(f))).frame(width: 8, height: 8)
+                                Text(DocumentFactory.label(f)).foregroundStyle(Color.ink)
+                                Spacer()
+                            }
+                            .padding(.vertical, 6).padding(.leading, 10)
+                            .background(QuietSelection(selected: family == f, focused: true))
+                            .contentShape(Rectangle())
                         }
-                        .tag(f)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(family == f ? .isSelected : [])
                     }
+                    Spacer()
                 }
-                .listStyle(.sidebar)
                 .frame(width: 180)
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 24), count: 4), spacing: 24) {
                         ForEach(Self.templates[family] ?? [], id: \.id) { t in
                             VStack(alignment: .leading, spacing: 6) {
-                                ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 6).fill(Color.card)
-                                        .overlay(RoundedRectangle(cornerRadius: 6)
-                                            .stroke(template == t.id ? Color.accentColor : Color.rule, lineWidth: template == t.id ? 2 : 1))
-                                    Rectangle().fill(Color(nsColor: Palette.kind(family))).frame(width: 3)
-                                }
-                                .aspectRatio(family == .slides ? 16.0 / 9.0 : 0.77, contentMode: .fit)
+                                PageThumbnail(url: nil, ink: Palette.kind(family), corner: 6,
+                                              preview: TemplatePreview.image(family, t.id))
+                                    .overlay(RoundedRectangle(cornerRadius: 6)
+                                        .stroke(template == t.id ? Color.accentColor : Color.clear, lineWidth: 2))
+                                    .aspectRatio(family == .slides ? 16.0 / 9.0 : 0.77, contentMode: .fit)
                                 Text(t.name).font(.vName).foregroundStyle(Color.ink)
                             }
                             .contentShape(Rectangle())
@@ -336,5 +524,72 @@ enum DocumentFactory {
         controller.addDocument(doc)
         doc.makeWindowControllers()
         doc.showWindows()
+    }
+}
+
+/// The first page of each template, drawn once with the core's own content and kept (review 3, S3; review 2, L2).
+enum TemplatePreview {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(_ family: DocumentFamily, _ id: String) -> NSImage? {
+        let key = "\(family.rawValue)/\(id)"
+        if let hit = cache[key] { return hit }
+        let made: NSImage?
+        switch family {
+        case .document: made = document(id)
+        case .sheet: made = sheet(id)
+        case .slides: made = slides()
+        case .pdf: made = nil
+        }
+        cache[key] = made
+        return made
+    }
+
+    /// An A4 page with the template's text at its own fonts, 1 / 3 of the real size.
+    private static func document(_ id: String) -> NSImage? {
+        let text = DocText(doc: WordFile.new(template: id).doc).attributedString()
+        guard text.length > 0 else { return nil }
+        let page = NSSize(width: 595, height: 842)
+        return NSImage(size: NSSize(width: 198, height: 280), flipped: true) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            NSGraphicsContext.current?.cgContext.scaleBy(x: rect.width / page.width, y: rect.height / page.height)
+            text.draw(with: NSRect(x: 64, y: 64, width: page.width - 128, height: page.height - 128),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return true
+        }
+    }
+
+    /// The first rows and columns of the template's sheet, with grid lines.
+    private static func sheet(_ id: String) -> NSImage? {
+        let book = Workbook.new(template: id)
+        let rows = 22, cols = 5
+        return NSImage(size: NSSize(width: 198, height: 257), flipped: true) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            let cw = (rect.width - 16) / CGFloat(cols), rh = (rect.height - 16) / CGFloat(rows)
+            let rule = NSColor(red: 0xE7 / 255, green: 0xE3 / 255, blue: 0xDA / 255, alpha: 1)
+            rule.setFill()
+            for r in 0...rows { NSRect(x: 8, y: 8 + CGFloat(r) * rh, width: rect.width - 16, height: 0.5).fill() }
+            for c in 0...cols { NSRect(x: 8 + CGFloat(c) * cw, y: 8, width: 0.5, height: rect.height - 16).fill() }
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 5.5), .foregroundColor: NSColor.black]
+            for r in 0..<rows {
+                for c in 0..<cols {
+                    let shown = book.shown(sheet: 0, row: r, col: c)
+                    guard !shown.isEmpty else { continue }
+                    (shown as NSString).draw(with: NSRect(x: 9.5 + CGFloat(c) * cw, y: 8 + CGFloat(r) * rh + 1, width: cw - 3, height: rh),
+                                             options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attrs)
+                }
+            }
+            return true
+        }
+    }
+
+    /// The first slide of a new deck.
+    private static func slides() -> NSImage? {
+        guard let file = try? SlideFile.new() else { return nil }
+        let deck = file.deck()
+        guard let first = deck.slides.first, let cg = SlideRenderer.image(first, deck: deck, pixelWidth: 480) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: 240, height: 240 * CGFloat(deck.hPt) / CGFloat(max(deck.wPt, 1))))
     }
 }

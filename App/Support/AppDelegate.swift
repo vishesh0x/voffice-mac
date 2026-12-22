@@ -4,7 +4,7 @@ import VofficeKit
 /// The app: AppKit life cycle, so documents are real NSDocuments (autosave, Versions, tabs, title-bar rename) and the
 /// menu bar works through the responder chain (guide sections 4 and 12).
 @main
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Prefs.applyAppearance()
         NSApp.mainMenu = MainMenu.build()
         NSWindow.allowsAutomaticWindowTabbing = true
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification, NSWindow.willCloseNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(mainWindowChanged(_:)), name: name, object: nil)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -74,6 +77,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// File > New Blank (Opt+Cmd+N): a blank file of the kind made last, with no chooser.
     @objc func newBlank(_ sender: Any?) { DocumentFactory.newBlank(DocumentFactory.lastFamily) }
+
+    /// File > New Blank names the kind it makes; the Slide, Play and Tools menus follow the main window's kind.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(newBlank(_:)) {
+            item.title = "New Blank \(DocumentFactory.label(DocumentFactory.lastFamily))"
+        }
+        return true
+    }
+
+    @objc private func mainWindowChanged(_ note: Notification) {
+        // Read the main window after AppKit has finished the change.
+        DispatchQueue.main.async {
+            let family = (NSApp.mainWindow?.windowController?.document as? VofficeDocument).map { type(of: $0).family }
+            MainMenu.showMenus(for: family)
+        }
+    }
     @objc func newBlankDocument(_ sender: Any?) { DocumentFactory.newBlank(.document) }
     @objc func newBlankSpreadsheet(_ sender: Any?) { DocumentFactory.newBlank(.sheet) }
     @objc func newBlankPresentation(_ sender: Any?) { DocumentFactory.newBlank(.slides) }

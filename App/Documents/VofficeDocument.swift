@@ -267,15 +267,24 @@ class VofficeDocument: NSDocument {
 
     /// The kind in words, for the window subtitle and the Document tab ("Word document (DOCX)").
     var kindLabel: String {
-        let ext = (format?.id ?? "").uppercased()
-        let kind: String
+        let id = format?.id ?? ""
+        let names: [String: String] = [
+            "docx": "Word document", "doc": "Word 97–2004 document", "odt": "OpenDocument text", "fodt": "OpenDocument text",
+            "rtf": "Rich text", "txt": "Plain text", "md": "Markdown", "html": "Web page", "epub": "EPUB book",
+            "xlsx": "Excel workbook", "xls": "Excel 97–2004 workbook", "ods": "OpenDocument spreadsheet",
+            "fods": "OpenDocument spreadsheet", "csv": "CSV text", "tsv": "Tab-separated text",
+            "pptx": "PowerPoint presentation", "ppt": "PowerPoint 97–2004 presentation",
+            "odp": "OpenDocument presentation", "fodp": "OpenDocument presentation", "pdf": "PDF document",
+        ]
+        let fallback: String
         switch Self.family {
-        case .document: kind = "Document"
-        case .sheet: kind = "Spreadsheet"
-        case .slides: kind = "Presentation"
-        case .pdf: kind = "PDF"
+        case .document: fallback = "Document"
+        case .sheet: fallback = "Spreadsheet"
+        case .slides: fallback = "Presentation"
+        case .pdf: fallback = "PDF document"
         }
-        return ext.isEmpty ? kind : "\(kind) (\(ext))"
+        guard !id.isEmpty else { return fallback }
+        return "\(names[id] ?? fallback) (\(id.uppercased()))"
     }
 
     override func makeWindowControllers() {

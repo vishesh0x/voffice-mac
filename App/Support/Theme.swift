@@ -22,9 +22,12 @@ enum Palette {
         case .sheet: return NSColor(named: "kindSheet")!
         case .slides: return NSColor(named: "kindSlides")!
         case .pdf: return NSColor(named: "kindPDF")!
-        case nil: return NSColor(named: "kindImage")!
+        case nil: return Palette.inkSecondary
         }
     }
+
+    /// The picture ink (only for picture files).
+    static let kindImage = NSColor(named: "kindImage")!
 }
 
 extension Color {

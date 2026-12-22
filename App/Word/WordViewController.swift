@@ -171,6 +171,9 @@ final class PaperColumnView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        // The page is white in both modes, so it and the text view on it use the light appearance: a dark caret and the
+        // light selection colour on white (review 1, R1-1).
+        paper.appearance = NSAppearance(named: .aqua)
         paper.wantsLayer = true
         paper.layer?.backgroundColor = NSColor.white.cgColor
         paper.layer?.borderWidth = 1

@@ -4,6 +4,18 @@ import VofficeKit
 /// The menu bar, built in code (guide section 12). Items send their actions down the responder chain, so each window
 /// kind answers the ones that apply to it and AppKit disables the rest.
 enum MainMenu {
+    /// The menus that show only in their own kind of window (guide 12): Slide and Play for slides, Tools for PDF.
+    static var slideItem: NSMenuItem?
+    static var playItem: NSMenuItem?
+    static var toolsItem: NSMenuItem?
+
+    /// Shows the menus of the main window's kind and hides the others.
+    static func showMenus(for family: DocumentFamily?) {
+        slideItem?.isHidden = family != .slides
+        playItem?.isHidden = family != .slides
+        toolsItem?.isHidden = family != .pdf
+    }
+
     static func build() -> NSMenu {
         let main = NSMenu()
         main.addItem(submenu(appMenu()))
@@ -11,9 +23,13 @@ enum MainMenu {
         main.addItem(submenu(editMenu()))
         main.addItem(submenu(formatMenu()))
         main.addItem(submenu(viewMenu()))
-        main.addItem(submenu(slideMenu()))
-        main.addItem(submenu(playMenu()))
-        main.addItem(submenu(toolsMenu()))
+        slideItem = submenu(slideMenu())
+        playItem = submenu(playMenu())
+        toolsItem = submenu(toolsMenu())
+        for item in [slideItem, playItem, toolsItem] {
+            item?.isHidden = true
+            if let item { main.addItem(item) }
+        }
         let window = windowMenu()
         main.addItem(submenu(window))
         NSApp.windowsMenu = window
@@ -58,8 +74,9 @@ enum MainMenu {
     static func fileMenu() -> NSMenu {
         let m = NSMenu(title: "File")
         m.addItem(item("New…", #selector(StandardActions.newDocument(_:)), "n"))
-        m.addItem(item("New Blank", #selector(AppDelegate.newBlank(_:)), "n", [.command, .option]))
-        let newKinds = NSMenu(title: "New Blank File")
+        // The title names the kind (AppDelegate.validateMenuItem): "New Blank Document".
+        m.addItem(item("New Blank Document", #selector(AppDelegate.newBlank(_:)), "n", [.command, .option]))
+        let newKinds = NSMenu(title: "New Blank")
         newKinds.addItem(item("Document", #selector(AppDelegate.newBlankDocument(_:))))
         newKinds.addItem(item("Spreadsheet", #selector(AppDelegate.newBlankSpreadsheet(_:))))
         newKinds.addItem(item("Presentation", #selector(AppDelegate.newBlankPresentation(_:))))
