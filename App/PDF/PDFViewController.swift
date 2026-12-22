@@ -20,7 +20,7 @@ final class PDFViewController: NSViewController, Zoomable {
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
-        pdfView.pageBreakMargins = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        pdfView.pageBreakMargins = NSEdgeInsets(top: 12, left: 24, bottom: 12, right: 24)
         pdfView.backgroundColor = Palette.desk
         pdfView.pageShadowsEnabled = true
         view = pdfView
@@ -120,6 +120,7 @@ final class PDFThumbnailsController: NSViewController {
         let thumbs = PDFThumbnailView()
         thumbs.pdfView = document.pdfView
         thumbs.thumbnailSize = NSSize(width: 120, height: 160)
+        thumbs.labelFont = BrandFont.data
         thumbs.backgroundColor = .clear
         thumbs.setAccessibilityLabel("Pages")
         view = thumbs

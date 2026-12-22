@@ -34,6 +34,8 @@ enum MainMenu {
         main.addItem(submenu(window))
         NSApp.windowsMenu = window
         let help = NSMenu(title: "Help")
+        help.addItem(item("Keyboard Shortcuts", #selector(AppDelegate.showShortcuts(_:)), "/", [.command]))
+        help.addItem(item("Third-Party Licences", #selector(AppDelegate.showLicences(_:))))
         main.addItem(submenu(help))
         NSApp.helpMenu = help
         return main
@@ -176,7 +178,7 @@ enum MainMenu {
         m.addItem(submenu(font))
         let text = NSMenu(title: "Text")
         text.addItem(item("Align Left", #selector(StandardActions.alignLeft(_:)), "{"))
-        text.addItem(item("Centre", #selector(StandardActions.alignCenter(_:)), "|"))
+        text.addItem(item("Center", #selector(StandardActions.alignCenter(_:)), "|"))
         text.addItem(item("Justify", #selector(StandardActions.alignJustified(_:))))
         text.addItem(item("Align Right", #selector(StandardActions.alignRight(_:)), "}"))
         m.addItem(submenu(text))

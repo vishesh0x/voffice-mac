@@ -776,7 +776,12 @@ final class SheetGridView: NSView {
         let rect = NSRect(x: colX(c), y: rowY(r), width: max(colWidth(c), 60), height: rowHeight(r)).insetBy(dx: -1, dy: -1)
         let field = CellEditor(frame: rect)
         field.stringValue = initial ?? workbook.raw(sheet: sheet, row: r, col: c)
-        field.font = NSFont.systemFont(ofSize: 11)
+        // The cell's own size and weight, so the text does not jump when editing starts (review 1, R3-7).
+        let fmt = engine.formatAt(row: UInt32(r), col: UInt32(c))
+        var font = NSFont.systemFont(ofSize: fmt.size > 0 ? CGFloat(fmt.size) / 2 : 11)
+        if fmt.bold { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+        if fmt.italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        field.font = font
         field.isBordered = true
         field.focusRingType = .none
         field.onFinish = { [weak self] commit, move in

@@ -34,6 +34,8 @@ targets:
       - path: App/Resources/Fonts
         type: folder
         buildPhase: resources
+      - path: docs/licenses
+        buildPhase: resources
     dependencies:
       - package: VofficeKit
     info:

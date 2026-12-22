@@ -59,6 +59,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     // MARK: Commands that work with no document open
 
     /// Window > Library (Shift+Cmd+L).
+    /// Help > Keyboard Shortcuts: the shortcuts of the menus, in one window (guide 12).
+    @objc func showShortcuts(_ sender: Any?) {
+        var lines: [String] = []
+        func walk(_ menu: NSMenu, _ path: String) {
+            for item in menu.items {
+                if let sub = item.submenu { walk(sub, path.isEmpty ? item.title : "\(path) › \(item.title)"); continue }
+                guard !item.keyEquivalent.isEmpty, !item.isHidden else { continue }
+                var keys = ""
+                let mods = item.keyEquivalentModifierMask
+                if mods.contains(.control) { keys += "⌃" }
+                if mods.contains(.option) { keys += "⌥" }
+                if mods.contains(.shift) { keys += "⇧" }
+                if mods.contains(.command) { keys += "⌘" }
+                keys += item.keyEquivalent.uppercased()
+                lines.append("\(keys)\t\(path) › \(item.title)")
+            }
+        }
+        if let main = NSApp.mainMenu { walk(main, "") }
+        let alert = NSAlert()
+        alert.messageText = "Keyboard Shortcuts"
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 460, height: 360))
+        text.string = lines.joined(separator: "\n")
+        text.font = BrandFont.data
+        text.isEditable = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 360))
+        scroll.documentView = text
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.runModal()
+    }
+
+    /// Help > Third-Party Licences: the font licences bundled in the app (OFL).
+    @objc func showLicences(_ sender: Any?) {
+        let names = ["PaperMono-OFL", "PaperMono-LICENSE", "AtkinsonHyperlegibleNext-OFL"]
+        let text = names.compactMap { name -> String? in
+            guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
+                  let body = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            return "\(name)\n\n\(body)"
+        }.joined(separator: "\n\n———\n\n")
+        let alert = NSAlert()
+        alert.messageText = "Third-Party Licences"
+        alert.informativeText = "Paper Mono and Atkinson Hyperlegible Next are under the SIL Open Font License 1.1."
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        view.string = text.isEmpty ? "The licence files are in docs/licenses in the source." : text
+        view.isEditable = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
+        scroll.documentView = view
+        scroll.hasVerticalScroller = true
+        alert.accessoryView = scroll
+        alert.runModal()
+    }
+
     /// Voffice > Settings… (Cmd+,).
     @objc func showSettings(_ sender: Any?) {
         SettingsWindowController.shared.show(sender)

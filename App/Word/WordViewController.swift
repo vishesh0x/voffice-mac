@@ -79,14 +79,25 @@ final class WordViewController: NSViewController, NSTextViewDelegate, Zoomable {
             // Deleting the line end before a block would join the block to this paragraph.
             if allowed, isBlock(NSMaxRange(range)), string.character(at: NSMaxRange(range) - 1) == 0x0A { allowed = false }
         }
-        if !allowed { NSSound.beep() }
+        if !allowed {
+            NSSound.beep()
+            // Say why once a while, in the folio bar (review 1, R3-11).
+            if let controller = view.window?.windowController as? DocumentWindowController {
+                controller.flash("Tables, pictures and text boxes can't be edited yet.")
+            }
+        }
         return allowed
     }
 
     func textDidChange(_ notification: Notification) {
         if syncPending { return }
         syncPending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.syncModel() }
+        // The whole text is read back after 1.5 s with no typing (and always before a save), so long documents do
+        // not stop typing (review 1, R2-14).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, self.syncPending else { return }
+            self.syncModel()
+        }
         column.layoutPaper()
     }
 
