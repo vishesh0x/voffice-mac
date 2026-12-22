@@ -192,7 +192,20 @@ final class PaperColumnView: NSView {
 
     override var isFlipped: Bool { true }
 
-    @objc private func textFrameChanged() { layoutPaper() }
+    // Frame changes can arrive while Core Animation commits a frame; laying out then changes frames inside the commit
+    // ("Invalid attempt to open a new transaction during CA commit" in Vishesh's log). Lay out once, on the next turn.
+    private var layoutPending = false
+
+    private func scheduleLayout() {
+        guard !layoutPending else { return }
+        layoutPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.layoutPending = false
+            self?.layoutPaper()
+        }
+    }
+
+    @objc private func textFrameChanged() { scheduleLayout() }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
@@ -201,7 +214,7 @@ final class PaperColumnView: NSView {
         superview?.postsFrameChangedNotifications = true
     }
 
-    @objc private func clipChanged() { layoutPaper() }
+    @objc private func clipChanged() { scheduleLayout() }
 
     /// Places the page in the middle of the visible width, 32 pt from the desk's edges, and sizes the desk to it.
     func layoutPaper() {
