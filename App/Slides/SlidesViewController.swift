@@ -98,6 +98,8 @@ final class SlideCanvasView: NSView {
     /// The shape selected on the slide (an index into its shapes).
     var selectedShape: Int? { didSet { needsDisplay = true } }
     private var popover: NSPopover?
+    /// Kept while the popover is open (the popover holds its delegate weakly).
+    private var popoverModel: SlideTextModel?
 
     @objc private func slideSelected() { selectedShape = nil }
 
@@ -196,17 +198,25 @@ final class SlideCanvasView: NSView {
         let shape = document.deck.slides[document.currentSlide].shapes[i]
         let lines = shape.lines.compactMap { l in l.refId.map { (ref: $0, text: l.text) } }
         guard !lines.isEmpty else { NSSound.beep(); return }
-        let editor = SlideTextEditor(lines: lines.map { SlideTextEditor.Line(ref: $0.ref, text: $0.text) }) { [weak self] changed in
-            self?.popover?.close()
-            let old = Dictionary(uniqueKeysWithValues: lines.map { ($0.ref, $0.text) })
+        // The typed text is kept when the popover closes in any way but Cancel (Esc): a click outside it, Done or
+        // Return (review 1, R1-2: a click outside lost the text).
+        let model = SlideTextModel(lines: lines.map { SlideTextEditor.Line(ref: $0.ref, text: $0.text) })
+        let old = Dictionary(uniqueKeysWithValues: lines.map { ($0.ref, $0.text) })
+        model.commit = { [weak document] in
+            guard let document else { return }
+            let changed = Dictionary(uniqueKeysWithValues: model.lines.map { ($0.ref, $0.text) })
             let new = changed.filter { old[$0.key] != $0.value }
             if !new.isEmpty { document.setTexts(new, old: old.filter { new[$0.key] != nil }) }
         }
         let pop = NSPopover()
-        pop.behavior = .transient
-        pop.contentViewController = NSHostingController(rootView: editor)
+        pop.behavior = .semitransient
+        pop.delegate = model
+        pop.contentViewController = NSHostingController(rootView: SlideTextEditor(model: model) { [weak self] in
+            self?.popover?.close()
+        })
         pop.show(relativeTo: box, of: self, preferredEdge: .maxX)
         popover = pop
+        popoverModel = model
     }
 
     func updateAccessibility() {
@@ -356,6 +366,22 @@ extension NSLayoutConstraint {
 }
 
 /// The text of one shape, a field for each paragraph. Done (Return) writes the changes; Esc closes with none.
+/// The text of one shape while it is edited, and what to do when the popover closes.
+final class SlideTextModel: NSObject, ObservableObject, NSPopoverDelegate {
+    @Published var lines: [SlideTextEditor.Line]
+    var cancelled = false
+    var commit: (() -> Void)?
+
+    init(lines: [SlideTextEditor.Line]) {
+        self.lines = lines
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if !cancelled { commit?() }
+        commit = nil
+    }
+}
+
 struct SlideTextEditor: View {
     struct Line: Identifiable {
         let ref: Int64
@@ -363,27 +389,25 @@ struct SlideTextEditor: View {
         var id: Int64 { ref }
     }
 
-    @State var lines: [Line]
-    let onDone: ([Int64: String]) -> Void
-
-    init(lines: [Line], onDone: @escaping ([Int64: String]) -> Void) {
-        _lines = State(initialValue: lines)
-        self.onDone = onDone
-    }
+    @ObservedObject var model: SlideTextModel
+    let close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach($lines) { $line in
+            ForEach($model.lines) { $line in
                 TextField("Text", text: $line.text, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...6)
             }
             HStack {
                 Spacer()
-                Button("Done") {
-                    onDone(Dictionary(uniqueKeysWithValues: lines.map { ($0.ref, $0.text) }))
+                Button("Cancel") {
+                    model.cancelled = true
+                    close()
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.cancelAction)
+                Button("Done", action: close)
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(12)

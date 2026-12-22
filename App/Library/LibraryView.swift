@@ -126,6 +126,7 @@ struct LibraryView: View {
     @State private var section: LibrarySection? = .recents
     @State private var selection = Set<URL>()
     @State private var choosingTemplate = false
+    @State private var dropTargeted = false
 
     var body: some View {
         NavigationSplitView {
@@ -146,6 +147,25 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Recents")
+            // Files dropped on the Library open (guide 8.7), with a 2 pt vermilion outline while they are over it.
+            .overlay {
+                if dropTargeted {
+                    RoundedRectangle(cornerRadius: 8).stroke(Color.vermilion, lineWidth: 2).padding(4).allowsHitTesting(false)
+                }
+            }
+            .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+                for provider in providers {
+                    _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                        guard let url else { return }
+                        DispatchQueue.main.async {
+                            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                                if let error { NSApp.presentError(error) }
+                            }
+                        }
+                    }
+                }
+                return !providers.isEmpty
+            }
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
