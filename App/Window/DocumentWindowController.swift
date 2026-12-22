@@ -561,44 +561,51 @@ final class FolioBar: NSView {
 /// The inspector (guide section 6.5). This first version has the Document tab, the colophon.
 struct InspectorView: View {
     let document: VofficeDocument
+    /// Changes with every document change and save, so the rows are read again (review 2, R2-5).
+    @State private var tick = 0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Document").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                 Colophon(rows: rows)
+                    .id(tick)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .vofficeDocumentChanged, object: document)) { _ in tick += 1 }
     }
 
-    var rows: [(String, String)] {
-        var out: [(String, String)] = []
-        out.append(("FILE", document.fileURL?.lastPathComponent ?? document.displayName ?? "Untitled"))
-        out.append(("KIND", document.kindLabel))
+    var rows: [(name: String, value: String, isName: Bool)] {
+        var out: [(name: String, value: String, isName: Bool)] = []
+        out.append(("FILE", document.fileURL?.lastPathComponent ?? document.displayName ?? "Untitled", true))
+        out.append(("KIND", document.kindLabel, true))
         if let url = document.fileURL {
             let values = try? url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey])
-            if let d = values?.creationDate { out.append(("CREATED", d.formatted(date: .abbreviated, time: .shortened))) }
-            if let d = values?.contentModificationDate { out.append(("MODIFIED", d.formatted(date: .abbreviated, time: .shortened))) }
-            if let s = values?.fileSize { out.append(("SIZE", ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file))) }
-            out.append(("WHERE", (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath))
+            if let d = values?.creationDate { out.append(("CREATED", d.formatted(date: .abbreviated, time: .shortened), false)) }
+            if let d = values?.contentModificationDate { out.append(("MODIFIED", d.formatted(date: .abbreviated, time: .shortened), false)) }
+            if let s = values?.fileSize { out.append(("SIZE", ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file), false)) }
+            out.append(("WHERE", FolderName.display(url.deletingLastPathComponent()), true))
         }
-        out.append(("SAVING", document.lastLosses.isEmpty ? "Saves with no loss" : "Saving can change \(document.lastLosses.map(\.id).joined(separator: ", "))"))
+        // The parts in plain words, as on the save sheet (review 2, R2-6).
+        let losses = SaveLossText.list(document.lastLosses, limit: 3)
+        out.append(("SAVING", losses.isEmpty ? "Saves with no loss" : "Saving can change: " + losses.joined(separator: ", "), true))
         return out
     }
 }
 
 /// Label and value pairs aligned on one column, like the colophon of a book.
 struct Colophon: View {
-    let rows: [(String, String)]
+    /// Label, value, and whether the value is a name (Atkinson) or data (Paper Mono) (review 1, R3-2).
+    let rows: [(name: String, value: String, isName: Bool)]
 
     var body: some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 GridRow {
-                    Text(row.0).font(.vLabel).tracking(0.6).foregroundStyle(Color.inkSecondary)
-                    Text(row.1).font(.vDataLarge).foregroundStyle(Color.ink).textSelection(.enabled)
+                    Text(row.name).font(.vLabel).tracking(0.6).foregroundStyle(Color.inkSecondary)
+                    Text(row.value).font(row.isName ? .vName : .vDataLarge).foregroundStyle(Color.ink).textSelection(.enabled)
                 }
             }
         }
