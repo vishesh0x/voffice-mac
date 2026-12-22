@@ -89,6 +89,47 @@ final class WordViewController: NSViewController, NSTextViewDelegate {
         column.layoutPaper()
     }
 
+    /// Format > Paragraph Styles: the style of every paragraph the selection touches, as one undoable step.
+    @objc func applyParagraphStyle(_ sender: Any?) {
+        guard let tag = (sender as? NSMenuItem)?.tag, let style = ParaStyle(rawValue: UInt8(clamping: tag)) else { return }
+        syncModel()
+        let indexes = selectedParagraphs()
+        guard !indexes.isEmpty else { return }
+        let before = document.file.doc.paras
+        var after = before
+        for i in indexes where after.indices.contains(i) && after[i].table == nil && after[i].image == nil {
+            after[i].style = style.rawValue
+            after[i].styleId = nil
+        }
+        replaceParagraphs(before: before, after: after, name: style.label)
+    }
+
+    /// The indexes of the paragraphs the selection touches, in the model.
+    func selectedParagraphs() -> [Int] {
+        guard let storage = textView.textStorage, storage.length > 0 else { return [0] }
+        let range = textView.selectedRange()
+        let string = storage.string as NSString
+        let paraRange = string.paragraphRange(for: range)
+        // Count the paragraphs before the selection, the same way the reader counts them (the text before ends with a
+        // line end, which the reader reads as one more, empty paragraph).
+        let before = DocTextReader.paras(from: storage.attributedSubstring(from: NSRange(location: 0, length: paraRange.location)),
+                                         doc: document.file.doc).count
+        let first = paraRange.location == 0 ? 0 : before - 1
+        let inside = max(1, string.substring(with: paraRange).components(separatedBy: "\n").count - (string.substring(with: paraRange).hasSuffix("\n") ? 1 : 0))
+        return Array(first..<(first + inside))
+    }
+
+    /// Puts other paragraphs in the model, draws them, and registers the way back for Undo.
+    func replaceParagraphs(before: [DocPara], after: [DocPara], name: String) {
+        let selection = textView.selectedRange()
+        document.file.doc.paras = after
+        reload()
+        textView.setSelectedRange(NSRange(location: min(selection.location, textView.string.utf16.count), length: 0))
+        document.undoManager?.registerUndo(withTarget: self) { vc in vc.replaceParagraphs(before: after, after: before, name: name) }
+        document.undoManager?.setActionName(name)
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
+    }
+
     /// Reads the edited text back into the document's paragraphs.
     func syncModel() {
         syncPending = false
