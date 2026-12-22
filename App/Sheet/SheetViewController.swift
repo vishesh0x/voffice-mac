@@ -25,8 +25,10 @@ final class SheetViewController: NSViewController {
         nameBox.textColor = Palette.ink
         nameBox.setAccessibilityLabel("Cell reference")
         formula.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        formula.isEditable = false
+        formula.isEditable = true
         formula.isSelectable = true
+        formula.target = self
+        formula.action = #selector(commitFormulaBar(_:))
         formula.bezelStyle = .squareBezel
         formula.setAccessibilityLabel("Formula")
         let fx = NSTextField(labelWithString: "fx")
@@ -88,6 +90,12 @@ final class SheetViewController: NSViewController {
         ])
         view = root
         grid.onSelect = { [weak self] in self?.selectionChanged() }
+        grid.undo = { [weak self] in self?.document.undoManager }
+        grid.onChange = { [weak self] in
+            guard let self else { return }
+            self.selectionChanged()
+            NotificationCenter.default.post(name: .vofficeDocumentChanged, object: self.document)
+        }
         rebuildTabs()
         selectionChanged()
     }
@@ -98,6 +106,13 @@ final class SheetViewController: NSViewController {
         b.borderWidth = 0
         b.fillColor = Palette.rule
         return b
+    }
+
+    /// Return in the formula bar: the typed text goes into the selected cell.
+    @objc func commitFormulaBar(_ sender: Any?) {
+        let (r, c) = grid.selected
+        grid.setCell(r, c, formula.stringValue)
+        view.window?.makeFirstResponder(grid)
     }
 
     func selectionChanged() {
@@ -163,6 +178,11 @@ final class SheetGridView: NSView {
     /// The selected cell (row, column).
     private(set) var selected = (0, 0)
     var onSelect: (() -> Void)?
+    /// Called after a cell changed (the formula bar and the folio bar update).
+    var onChange: (() -> Void)?
+    /// The document's undo manager.
+    var undo: (() -> UndoManager?)?
+    private var editor: NSTextField?
 
     private var engine: SheetEngine
     private var widths: [UInt32: CGFloat] = [:]
@@ -393,12 +413,119 @@ final class SheetGridView: NSView {
 
     override func keyDown(with event: NSEvent) {
         let (r, c) = selected
+        let shift = event.modifierFlags.contains(.shift)
         switch event.specialKey {
         case .upArrow: select(r - 1, c)
-        case .downArrow, .carriageReturn, .enter: select(r + 1, c)
+        case .downArrow: select(r + 1, c)
+        case .carriageReturn, .enter: select(shift ? r - 1 : r + 1, c)
         case .leftArrow: select(r, c - 1)
-        case .rightArrow, .tab: select(r, c + 1)
-        default: super.keyDown(with: event)
+        case .rightArrow: select(r, c + 1)
+        case .tab: select(r, c + 1)
+        case .backTab: select(r, c - 1)
+        case .delete, .deleteForward: setCell(r, c, "")
+        case .f2: beginEditing(with: nil)
+        default:
+            // Typing a character starts editing the cell with that character (as in Numbers and Excel).
+            if let chars = event.characters, !chars.isEmpty, event.modifierFlags.intersection([.command, .control]).isEmpty,
+               let scalar = chars.unicodeScalars.first, !CharacterSet.controlCharacters.contains(scalar) {
+                beginEditing(with: chars)
+            } else {
+                super.keyDown(with: event)
+            }
         }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if event.clickCount == 2 { beginEditing(with: nil) }
+    }
+
+    /// Edit > Delete: clears the selected cell.
+    @objc func delete(_ sender: Any?) {
+        setCell(selected.0, selected.1, "")
+    }
+
+    /// Edit the selected cell in place: with `initial` replacing its content, or with what is typed in it now.
+    func beginEditing(with initial: String?) {
+        endEditing(commit: false)
+        let (r, c) = selected
+        let rect = NSRect(x: colX(c), y: rowY(r), width: max(colWidth(c), 60), height: rowHeight(r)).insetBy(dx: -1, dy: -1)
+        let field = CellEditor(frame: rect)
+        field.stringValue = initial ?? workbook.raw(sheet: sheet, row: r, col: c)
+        field.font = NSFont.systemFont(ofSize: 11)
+        field.isBordered = true
+        field.focusRingType = .none
+        field.onFinish = { [weak self] commit, move in
+            guard let self else { return }
+            self.endEditing(commit: commit)
+            if let move { self.select(self.selected.0 + move.0, self.selected.1 + move.1) }
+        }
+        addSubview(field)
+        editor = field
+        window?.makeFirstResponder(field)
+        if initial != nil, let text = field.currentEditor() {
+            text.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+        }
+    }
+
+    func endEditing(commit: Bool) {
+        guard let field = editor else { return }
+        editor = nil
+        let value = field.stringValue
+        field.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        if commit { setCell(selected.0, selected.1, value) }
+    }
+
+    /// Sets what is typed in a cell, as one undoable step.
+    func setCell(_ r: Int, _ c: Int, _ raw: String) {
+        let old = workbook.raw(sheet: sheet, row: r, col: c)
+        guard old != raw else { return }
+        workbook.set(sheet: sheet, row: r, col: c, raw: raw)
+        engine = workbook.book.sheet(index: UInt32(sheet))
+        if let undo = undo?() {
+            let sheetIndex = sheet
+            undo.registerUndo(withTarget: self) { grid in
+                if grid.sheet != sheetIndex { grid.show(sheet: sheetIndex) }
+                grid.select(r, c)
+                grid.setCell(r, c, old)
+            }
+            undo.setActionName("Typing")
+        }
+        needsDisplay = true
+        onChange?()
+    }
+}
+
+/// The in-place cell editor: Return and Tab commit and move (Shift goes back), Esc cancels, Opt+Return is a new line.
+final class CellEditor: NSTextField, NSTextFieldDelegate {
+    /// (commit, the move after it as rows and columns, or nil to stay).
+    var onFinish: ((Bool, (Int, Int)?) -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        delegate = self
+        cell?.isScrollable = true
+        cell?.wraps = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): onFinish?(true, shift ? (-1, 0) : (1, 0)); return true
+        case #selector(NSResponder.insertTab(_:)): onFinish?(true, (0, 1)); return true
+        case #selector(NSResponder.insertBacktab(_:)): onFinish?(true, (0, -1)); return true
+        case #selector(NSResponder.cancelOperation(_:)): onFinish?(false, nil); return true
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            textView.insertText("\n", replacementRange: textView.selectedRange())
+            return true
+        default: return false
+        }
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        // Clicking elsewhere commits, as in Numbers.
+        if superview != nil { onFinish?(true, nil) }
     }
 }
