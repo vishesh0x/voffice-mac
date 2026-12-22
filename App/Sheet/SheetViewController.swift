@@ -51,6 +51,9 @@ final class SheetViewController: NSViewController, FolioContributor {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = true
         scroll.backgroundColor = .white
+        scroll.allowsMagnification = true
+        scroll.minMagnification = 0.5
+        scroll.maxMagnification = 3
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(grid, selector: #selector(SheetGridView.scrolled), name: NSView.boundsDidChangeNotification,
                                                object: scroll.contentView)
@@ -100,6 +103,47 @@ final class SheetViewController: NSViewController, FolioContributor {
         b.borderWidth = 0
         b.fillColor = Palette.rule
         return b
+    }
+
+    // MARK: Zoom (View menu and toolbar)
+
+    @objc func zoomIn(_ sender: Any?) { scroll.animator().magnification = min(scroll.magnification * 1.25, 3) }
+    @objc func zoomOut(_ sender: Any?) { scroll.animator().magnification = max(scroll.magnification / 1.25, 0.5) }
+    @objc func zoomActual(_ sender: Any?) { scroll.animator().magnification = 1 }
+
+    // MARK: Sort (toolbar)
+
+    @objc func sortAscending(_ sender: Any?) { sort(ascending: true) }
+    @objc func sortDescending(_ sender: Any?) { sort(ascending: false) }
+
+    /// Sorts the sheet's rows by the selected column (the core's sort keeps formulas and formats with their rows).
+    /// A first row of text over numbers stays on top as a header. One Undo step.
+    func sort(ascending: Bool) {
+        let book = document.workbook
+        let sheet = grid.sheet
+        let col = grid.selected.1
+        let first = book.raw(sheet: sheet, row: 0, col: col)
+        let second = book.raw(sheet: sheet, row: 1, col: col)
+        let header = !first.isEmpty && sheetParseNumber(s: first) == nil && sheetParseNumber(s: second) != nil
+        let before = book.snapshot()
+        book.book.sortBy(index: UInt32(sheet), col: UInt32(col), ascending: ascending, header: header)
+        registerSheetsUndo(before: before, name: ascending ? "Sort A to Z" : "Sort Z to A", shown: sheet)
+        grid.show(sheet: sheet)
+        grid.select(0, col)
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
+    }
+
+    /// Undo for a change to the sheets' content made with the core: puts back every sheet as it was.
+    private func registerSheetsUndo(before: [SheetEngine], name: String, shown: Int) {
+        let book = document.workbook
+        document.undoManager?.registerUndo(withTarget: self) { vc in
+            let after = book.snapshot()
+            book.restore(before)
+            vc.showSheet(shown)
+            vc.registerSheetsUndo(before: after, name: name, shown: shown)
+            NotificationCenter.default.post(name: .vofficeDocumentChanged, object: vc.document)
+        }
+        document.undoManager?.setActionName(name)
     }
 
     /// Return in the name box: selects the cell or range typed (A1, $B$2, A1:C9).

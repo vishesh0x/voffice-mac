@@ -90,7 +90,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
 
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1180, height: 820))
-        let toolbar = NSToolbar(identifier: "VofficeToolbar.\(type(of: document).family.rawValue)")
+        let toolbar = NSToolbar(identifier: "VofficeToolbar.v2.\(type(of: document).family.rawValue)")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
@@ -216,6 +216,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         var ids: [NSToolbarItem.Identifier] = []
         if sidebarItem != nil { ids += [.toggleSidebar, .sidebarTrackingSeparator] }
+        // The default items of each kind (guide 10.1 to 10.4, review 2 L1), in groups that macOS 26 draws as glass.
+        ids.append(Self.zoom)
+        switch family {
+        case .document: ids += [Self.styles, Self.textStyle]
+        case .sheet: ids += [Self.sort]
+        case .slides: ids += [Self.addSlide]
+        case .pdf: ids += [Self.rotate]
+        }
         ids.append(.flexibleSpace)
         if family == .slides { ids.append(Self.play) }
         ids += [Self.share, .inspectorTrackingSeparator, .toggleInspector]
@@ -224,6 +232,34 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space, .flexibleSpace]
+    }
+
+    static let zoom = NSToolbarItem.Identifier("zoom")
+    static let styles = NSToolbarItem.Identifier("styles")
+    static let textStyle = NSToolbarItem.Identifier("textStyle")
+    static let sort = NSToolbarItem.Identifier("sort")
+    static let addSlide = NSToolbarItem.Identifier("addSlide")
+    static let rotate = NSToolbarItem.Identifier("rotate")
+
+    /// A group of icon buttons that send their actions down the responder chain (or to `target`).
+    private func group(_ id: NSToolbarItem.Identifier, label: String,
+                       _ parts: [(label: String, symbol: String, action: Selector, tag: Int)], target: AnyObject? = nil) -> NSToolbarItem {
+        let items = parts.map { part -> NSToolbarItem in
+            let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("\(id.rawValue).\(part.label)"))
+            item.label = part.label
+            item.toolTip = part.label
+            item.image = NSImage(systemSymbolName: part.symbol, accessibilityDescription: part.label)
+            item.action = part.action
+            item.target = target
+            item.tag = part.tag
+            item.isBordered = true
+            return item
+        }
+        let g = NSToolbarItemGroup(itemIdentifier: id)
+        g.subitems = items
+        g.label = label
+        g.paletteLabel = label
+        return g
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -241,6 +277,42 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
             if #available(macOS 26.0, *) { item.style = .prominent }
             #endif
             return item
+        case Self.zoom:
+            return group(id, label: "Zoom", [("Zoom Out", "minus.magnifyingglass", #selector(WordViewController.zoomOut(_:)), 0),
+                                             ("Zoom In", "plus.magnifyingglass", #selector(WordViewController.zoomIn(_:)), 0)])
+        case Self.styles:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.label = "Style"
+            item.toolTip = "Paragraph Style"
+            item.image = NSImage(systemSymbolName: "textformat.size", accessibilityDescription: "Paragraph Style")
+            let menu = NSMenu()
+            for style in ParaStyle.menuOrder {
+                let m = NSMenuItem(title: style.label, action: #selector(WordViewController.applyParagraphStyle(_:)), keyEquivalent: "")
+                m.tag = Int(style.rawValue)
+                menu.addItem(m)
+            }
+            item.menu = menu
+            item.showsIndicator = true
+            return item
+        case Self.textStyle:
+            return group(id, label: "Text", [
+                ("Bold", "bold", #selector(NSFontManager.addFontTrait(_:)), Int(NSFontTraitMask.boldFontMask.rawValue)),
+                ("Italic", "italic", #selector(NSFontManager.addFontTrait(_:)), Int(NSFontTraitMask.italicFontMask.rawValue)),
+            ], target: NSFontManager.shared)
+        case Self.sort:
+            return group(id, label: "Sort", [("Sort A to Z", "arrow.up", #selector(SheetViewController.sortAscending(_:)), 0),
+                                             ("Sort Z to A", "arrow.down", #selector(SheetViewController.sortDescending(_:)), 0)])
+        case Self.addSlide:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Add Slide"
+            item.toolTip = "New Slide (⇧⌘N)"
+            item.image = NSImage(systemSymbolName: "plus.rectangle.on.rectangle", accessibilityDescription: "Add Slide")
+            item.action = #selector(SlidesDocument.addSlide(_:))
+            item.isBordered = true
+            return item
+        case Self.rotate:
+            return group(id, label: "Rotate", [("Rotate Left", "rotate.left", #selector(PDFViewController.rotateLeft(_:)), 0),
+                                               ("Rotate Right", "rotate.right", #selector(PDFViewController.rotateRight(_:)), 0)])
         case Self.share:
             let item = NSSharingServicePickerToolbarItem(itemIdentifier: id)
             item.label = "Share"
