@@ -1,0 +1,133 @@
+import AppKit
+import PDFKit
+import VofficeKit
+
+/// A word-processing document (.docx, .odt, .rtf, .doc, .md, .txt, .html, .epub).
+@objc(WordDocument)
+final class WordDocument: VofficeDocument {
+    override class var family: DocumentFamily { .document }
+    var file = WordFile.new()
+
+    override func read(_ data: Data, name: String) throws {
+        file = try WordFile.read(data, name: name)
+        format = file.format
+    }
+
+    override func write(ofType typeName: String) throws -> Data {
+        try file.write(name: hintName(forType: typeName))
+    }
+
+    override func makeContentController() -> NSViewController { WordViewController(document: self) }
+
+    override func folioText() -> String {
+        let words = docWordCount(texts: file.doc.paras.map { runsPlain(runs: $0.runs) })
+        return [ "\(words.formatted()) w", (format?.id ?? "docx").uppercased() ].joined(separator: "  ·  ")
+    }
+}
+
+/// A spreadsheet (.xlsx, .ods, .csv, .xls).
+@objc(SheetDocument)
+final class SheetDocument: VofficeDocument {
+    override class var family: DocumentFamily { .sheet }
+    var workbook = Workbook.new()
+
+    override func read(_ data: Data, name: String) throws {
+        workbook = try Workbook.read(data, name: name)
+        format = workbook.format
+    }
+
+    override func write(ofType typeName: String) throws -> Data {
+        try workbook.write(name: hintName(forType: typeName))
+    }
+
+    override func makeContentController() -> NSViewController { SheetViewController(document: self) }
+
+    override func folioText() -> String {
+        "\(workbook.sheetCount) sh  ·  \((format?.id ?? "xlsx").uppercased())"
+    }
+}
+
+extension Notification.Name {
+    /// Posted with a slides document when another slide is selected.
+    static let vofficeSlideSelected = Notification.Name("in.visheshraghuvanshi.voffice.slideSelected")
+}
+
+/// A presentation (.pptx, .odp, .ppt).
+@objc(SlidesDocument)
+final class SlidesDocument: VofficeDocument {
+    override class var family: DocumentFamily { .slides }
+    var slides: SlideFile?
+    /// The slide shown on the canvas and selected in the navigator.
+    var currentSlide = 0 {
+        didSet { NotificationCenter.default.post(name: .vofficeSlideSelected, object: self) }
+    }
+    /// The slides as plain records, read from the core once after each change.
+    private(set) lazy var deck: SlideDeck = slides?.deck() ?? SlideDeck(slides: [], wPt: 960, hPt: 540)
+
+    /// Reads the slides from the core again after a change, and tells the views.
+    func deckChanged() {
+        deck = slides?.deck() ?? SlideDeck(slides: [], wPt: 960, hPt: 540)
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: self)
+    }
+
+    override func makeSidebarController() -> NSViewController? { SlideNavigatorController(document: self) }
+
+    override func makeWindowControllers() {
+        // A new untitled presentation has no file to read: it starts with one title slide.
+        if slides == nil { slides = try? SlideFile.new() }
+        super.makeWindowControllers()
+    }
+
+    override func read(_ data: Data, name: String) throws {
+        let file = try SlideFile.read(data, name: name)
+        slides = file
+        format = file.format
+    }
+
+    override func write(ofType typeName: String) throws -> Data {
+        guard let slides else { throw FileProblem("The presentation is empty.") }
+        return try slides.write(name: hintName(forType: typeName))
+    }
+
+    override func makeContentController() -> NSViewController { SlidesViewController(document: self) }
+
+    override func folioText() -> String {
+        let count = deck.slides.count
+        let hidden = deck.slides.filter(\.hidden).count
+        var parts = ["slide \(min(currentSlide + 1, count)) / \(count)"]
+        if hidden > 0 { parts.append("\(hidden) hidden") }
+        parts.append((format?.id ?? "pptx").uppercased())
+        return parts.joined(separator: "  ·  ")
+    }
+}
+
+/// A PDF, shown with PDFKit; every change to the file goes through the core.
+@objc(PDFFileDocument)
+final class PDFFileDocument: VofficeDocument {
+    override class var family: DocumentFamily { .pdf }
+    var pdf: PDFDocument?
+    /// One PDFKit view for the window: the content shows it, the sidebar's thumbnails follow it.
+    lazy var pdfView: PDFView = PDFView()
+
+    override func makeSidebarController() -> NSViewController? { PDFThumbnailsController(document: self) }
+
+    override func read(_ data: Data, name: String) throws {
+        guard let doc = PDFDocument(data: data) else { throw FileProblem("This PDF is damaged or is not a PDF.") }
+        pdf = doc
+        format = FileFormat("pdf")
+    }
+
+    override func write(ofType typeName: String) throws -> Data {
+        guard let data = pdf?.dataRepresentation() ?? originalBytes else { throw FileProblem("There is no PDF to save.") }
+        return data
+    }
+
+    override func makeContentController() -> NSViewController { PDFViewController(document: self) }
+
+    override func folioText() -> String {
+        let pages = pdf?.pageCount ?? 0
+        let current = pdfView.currentPage.flatMap { pdf?.index(for: $0) }.map { $0 + 1 } ?? 1
+        let size = ByteCountFormatter.string(fromByteCount: Int64(originalBytes?.count ?? 0), countStyle: .file)
+        return "p \(min(current, max(pages, 1))) / \(pages)  ·  PDF  ·  \(size)"
+    }
+}
