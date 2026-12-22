@@ -4,7 +4,7 @@ import VofficeKit
 
 /// A PDF shown with PDFKit (guide 10.4), so selection, search, links, forms, text services and VoiceOver come from the
 /// system. Changes to the file go through the core.
-final class PDFViewController: NSViewController {
+final class PDFViewController: NSViewController, Zoomable {
     let document: PDFFileDocument
 
     init(document: PDFFileDocument) {
@@ -25,6 +25,13 @@ final class PDFViewController: NSViewController {
         pdfView.pageShadowsEnabled = true
         view = pdfView
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged), name: .PDFViewPageChanged, object: pdfView)
+        NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged), name: .PDFViewScaleChanged, object: pdfView)
+    }
+
+    var zoomPercent: Int { Int((document.pdfView.scaleFactor * 100).rounded()) }
+
+    @objc func scaleChanged() {
+        NotificationCenter.default.post(name: .vofficeFolioChanged, object: document)
     }
 
     @objc func pageChanged() {

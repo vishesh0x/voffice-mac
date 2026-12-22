@@ -3,7 +3,7 @@ import VofficeKit
 
 /// A word-processing document as one page-wide column of paper on the desk (the "web layout" of Android, at the page's
 /// own width and margins). The text is AppKit text, so selection, look up, services and VoiceOver come from the system.
-final class WordViewController: NSViewController, NSTextViewDelegate {
+final class WordViewController: NSViewController, NSTextViewDelegate, Zoomable {
     let document: WordDocument
     let scroll = NSScrollView()
     let column = PaperColumnView()
@@ -165,12 +165,19 @@ final class WordViewController: NSViewController, NSTextViewDelegate {
         guard !fitted, scroll.bounds.width > 200 else { return }
         fitted = true
         let fit = (scroll.bounds.width - 96) / max(column.pageWidth, 1)
-        scroll.magnification = min(1.25, max(0.5, fit))
+        setZoom(min(1.25, max(0.5, fit)))
     }
 
-    @objc func zoomIn(_ sender: Any?) { scroll.animator().magnification = min(scroll.magnification * 1.25, 4) }
-    @objc func zoomOut(_ sender: Any?) { scroll.animator().magnification = max(scroll.magnification / 1.25, 0.25) }
-    @objc func zoomActual(_ sender: Any?) { scroll.animator().magnification = 1 }
+    var zoomPercent: Int { Int((scroll.magnification * 100).rounded()) }
+
+    private func setZoom(_ value: CGFloat) {
+        scroll.magnification = value
+        NotificationCenter.default.post(name: .vofficeFolioChanged, object: document)
+    }
+
+    @objc func zoomIn(_ sender: Any?) { setZoom(min(scroll.magnification * 1.25, 4)) }
+    @objc func zoomOut(_ sender: Any?) { setZoom(max(scroll.magnification / 1.25, 0.25)) }
+    @objc func zoomActual(_ sender: Any?) { setZoom(1) }
 }
 
 /// The white page: drawn in draw(_:), with a 1 pt rule edge (guide 5.4). It holds the text view.

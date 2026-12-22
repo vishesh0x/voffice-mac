@@ -9,10 +9,17 @@ extension Notification.Name {
     static let vofficeNoticeChanged = Notification.Name("in.visheshraghuvanshi.voffice.noticeChanged")
     /// Posted with the document as its object when the folio bar's own parts change (a new selection, for example).
     static let vofficeFolioChanged = Notification.Name("in.visheshraghuvanshi.voffice.folioChanged")
+    /// Posted with the document as its object after the person saved it (not after an autosave).
+    static let vofficeDocumentSaved = Notification.Name("in.visheshraghuvanshi.voffice.documentSaved")
 }
 
 /// A content controller that puts its own parts in the folio bar: a view on the leading side (the sheet tabs) and a
 /// text on the trailing side (selection statistics).
+/// A content controller with a zoom, shown at the right end of the folio bar (guide 6.3).
+protocol Zoomable: AnyObject {
+    var zoomPercent: Int { get }
+}
+
 protocol FolioContributor: AnyObject {
     var folioAccessory: NSView? { get }
     var folioTrailing: String { get }
@@ -37,6 +44,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     private var container: FolioContainer?
     private var folioObserver: NSObjectProtocol?
     private weak var contributor: FolioContributor?
+    private weak var zoomable: Zoomable?
+    private var savedObserver: NSObjectProtocol?
+    private var flashUntil = Date.distantPast
 
     /// The kind of document (the toolbar asks before the document is set on the controller).
     private let family: DocumentFamily
@@ -66,6 +76,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         let contentController = document.makeContentController()
         let content = FolioContainer(content: contentController, folio: folio)
         container = content
+        zoomable = contentController as? Zoomable
         if let c = contentController as? FolioContributor {
             contributor = c
             _ = contentController.view
@@ -105,6 +116,9 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         folioObserver = NotificationCenter.default.addObserver(forName: .vofficeFolioChanged, object: document, queue: .main) { [weak self] _ in
             self?.refreshFolio()
         }
+        savedObserver = NotificationCenter.default.addObserver(forName: .vofficeDocumentSaved, object: document, queue: .main) { [weak self] _ in
+            self?.flash("Saved")
+        }
         noticeObserver = NotificationCenter.default.addObserver(forName: .vofficeNoticeChanged, object: document, queue: .main) { [weak self] _ in
             self?.refreshNotice()
         }
@@ -118,6 +132,16 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let noticeObserver { NotificationCenter.default.removeObserver(noticeObserver) }
         if let folioObserver { NotificationCenter.default.removeObserver(folioObserver) }
+        if let savedObserver { NotificationCenter.default.removeObserver(savedObserver) }
+    }
+
+    /// A short message in the folio bar for 4 s, read by VoiceOver (guide 6.3: the Mac form of a snackbar).
+    func flash(_ message: String) {
+        flashUntil = Date().addingTimeInterval(4)
+        folio.flash(message)
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.05) { [weak self] in self?.refreshFolio() }
     }
 
     /// Shows the document's notice, or hides the bar.
@@ -148,8 +172,10 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         if !doc.lastLosses.isEmpty {
             parts.append("last save could not keep \(doc.lastLosses.count) kind\(doc.lastLosses.count == 1 ? "" : "s") of content")
         }
+        if Date() < flashUntil { return }
         folio.text = parts.joined(separator: "  ·  ")
         folio.trailing = contributor?.folioTrailing ?? ""
+        folio.zoom = zoomable.map { "\($0.zoomPercent) %" } ?? ""
         window?.subtitle = doc.kindLabel
     }
 
@@ -477,6 +503,7 @@ final class DeskView: NSView {
 final class FolioBar: NSView {
     private let label = NSTextField(labelWithString: "")
     private let trailingLabel = NSTextField(labelWithString: "")
+    private let zoomLabel = NSTextField(labelWithString: "")
     private let rule = NSBox()
     private let stack = NSStackView()
 
@@ -497,6 +524,23 @@ final class FolioBar: NSView {
         }
     }
 
+    /// The zoom at the right end ("118 %"), or empty.
+    var zoom: String {
+        get { zoomLabel.stringValue }
+        set {
+            zoomLabel.stringValue = newValue
+            zoomLabel.isHidden = newValue.isEmpty
+            zoomLabel.setAccessibilityLabel(newValue.isEmpty ? nil : "Zoom \(newValue)")
+        }
+    }
+
+    /// A message in ink in place of the status text, until the next refresh.
+    func flash(_ message: String) {
+        label.stringValue = message
+        label.textColor = Palette.ink
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.label.textColor = Palette.inkSecondary }
+    }
+
     /// The view on the leading side, before the text.
     var accessory: NSView? {
         didSet {
@@ -510,7 +554,7 @@ final class FolioBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        for l in [label, trailingLabel] {
+        for l in [label, trailingLabel, zoomLabel] {
             l.font = BrandFont.data
             l.textColor = Palette.inkSecondary
             l.lineBreakMode = .byTruncatingTail
@@ -518,6 +562,8 @@ final class FolioBar: NSView {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         trailingLabel.setContentHuggingPriority(.required, for: .horizontal)
         trailingLabel.isHidden = true
+        zoomLabel.isHidden = true
+        zoomLabel.setContentHuggingPriority(.required, for: .horizontal)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         stack.orientation = .horizontal
@@ -527,6 +573,7 @@ final class FolioBar: NSView {
         stack.addArrangedSubview(label)
         stack.addArrangedSubview(spacer)
         stack.addArrangedSubview(trailingLabel)
+        stack.addArrangedSubview(zoomLabel)
         rule.boxType = .custom
         rule.borderWidth = 0
         rule.fillColor = Palette.rule

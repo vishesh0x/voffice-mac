@@ -3,7 +3,7 @@ import VofficeKit
 
 /// A spreadsheet window's content: the formula bar and the grid. The sheet tabs and the selection statistics are in
 /// the folio bar (guide section 10.2).
-final class SheetViewController: NSViewController, FolioContributor {
+final class SheetViewController: NSViewController, FolioContributor, Zoomable {
     let document: SheetDocument
     let grid: SheetGridView
     let scroll = NSScrollView()
@@ -110,9 +110,16 @@ final class SheetViewController: NSViewController, FolioContributor {
 
     // MARK: Zoom (View menu and toolbar)
 
-    @objc func zoomIn(_ sender: Any?) { scroll.animator().magnification = min(scroll.magnification * 1.25, 3) }
-    @objc func zoomOut(_ sender: Any?) { scroll.animator().magnification = max(scroll.magnification / 1.25, 0.5) }
-    @objc func zoomActual(_ sender: Any?) { scroll.animator().magnification = 1 }
+    var zoomPercent: Int { Int((scroll.magnification * 100).rounded()) }
+
+    private func setZoom(_ value: CGFloat) {
+        scroll.magnification = value
+        NotificationCenter.default.post(name: .vofficeFolioChanged, object: document)
+    }
+
+    @objc func zoomIn(_ sender: Any?) { setZoom(min(scroll.magnification * 1.25, 3)) }
+    @objc func zoomOut(_ sender: Any?) { setZoom(max(scroll.magnification / 1.25, 0.5)) }
+    @objc func zoomActual(_ sender: Any?) { setZoom(1) }
 
     // MARK: Sort (toolbar)
 

@@ -123,6 +123,9 @@ class VofficeDocument: NSDocument {
             completionHandler(error)
             if error == nil {
                 NotificationCenter.default.post(name: .vofficeDocumentChanged, object: self)
+                if saveOperation == .saveOperation || saveOperation == .saveAsOperation || saveOperation == .saveToOperation {
+                    NotificationCenter.default.post(name: .vofficeDocumentSaved, object: self)
+                }
             }
         }
     }
