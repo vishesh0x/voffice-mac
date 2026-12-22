@@ -38,26 +38,40 @@ final class PDFViewController: NSViewController {
     @objc func rotateRight(_ sender: Any?) { rotate(by: 90) }
 
     func rotate(by degrees: Int) {
-        guard let page = document.pdfView.currentPage else { return }
-        page.rotation = (page.rotation + degrees + 360) % 360
-        document.undoManager?.registerUndo(withTarget: self) { vc in vc.rotate(by: -degrees) }
-        document.undoManager?.setActionName(degrees < 0 ? "Rotate Left" : "Rotate Right")
-        document.pdfView.layoutDocumentView()
-        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
+        guard let pdf = document.pdf, let page = document.pdfView.currentPage else { return }
+        let current = pdf.index(for: page)
+        let edits = (0..<pdf.pageCount).map { PageEditRec(src: Int32($0), rotation: $0 == current ? Int32(degrees) : 0) }
+        change(edits, name: degrees < 0 ? "Rotate Left" : "Rotate Right", page: current)
     }
 
     /// Tools > Delete Page: the current page (Undo puts it back).
     @objc func deletePage(_ sender: Any?) {
         guard let pdf = document.pdf, let page = document.pdfView.currentPage, pdf.pageCount > 1 else { NSSound.beep(); return }
-        let index = pdf.index(for: page)
-        pdf.removePage(at: index)
-        document.undoManager?.registerUndo(withTarget: self) { vc in
-            pdf.insert(page, at: index)
-            vc.document.pdfView.go(to: page)
-            NotificationCenter.default.post(name: .vofficeDocumentChanged, object: vc.document)
+        let current = pdf.index(for: page)
+        let edits = (0..<pdf.pageCount).filter { $0 != current }.map { PageEditRec(src: Int32($0), rotation: 0) }
+        change(edits, name: "Delete Page", page: max(0, current - 1))
+    }
+
+    /// Runs a page change through the core. A signed PDF asks first, because the change makes the signature not valid.
+    private func change(_ edits: [PageEditRec], name: String, page: Int) {
+        let run = { [weak self] in
+            guard let self else { return }
+            do {
+                try self.document.organize(edits, name: name, page: page)
+            } catch {
+                _ = self.presentError(error)
+            }
         }
-        document.undoManager?.setActionName("Delete Page")
-        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
+        guard document.isSigned(), let window = view.window else { run(); return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "This PDF is signed"
+        alert.informativeText = "If you change its pages, the signature is no longer valid."
+        alert.addButton(withTitle: "Change Pages")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { run() }
+        }
     }
 
     /// Tools > Go to Page… (Opt+Cmd+G).

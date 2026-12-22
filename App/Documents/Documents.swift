@@ -238,15 +238,67 @@ final class PDFFileDocument: VofficeDocument {
 
     override func makeSidebarController() -> NSViewController? { PDFThumbnailsController(document: self) }
 
+    /// The bytes of the PDF as it is now. Page changes go through the core on these bytes (review 1, R1-6): PDFKit
+    /// shows the file, but it never writes it, so it cannot drop parts that it does not keep.
+    var bytes = Data()
+
     override func read(_ data: Data, name: String) throws {
         guard let doc = PDFDocument(data: data) else { throw FileProblem("This PDF is damaged or is not a PDF.") }
         pdf = doc
+        bytes = data
         format = FileFormat("pdf")
     }
 
     override func write(ofType typeName: String) throws -> Data {
-        guard let data = pdf?.dataRepresentation() ?? originalBytes else { throw FileProblem("There is no PDF to save.") }
-        return data
+        guard !bytes.isEmpty else { throw FileProblem("There is no PDF to save.") }
+        return bytes
+    }
+
+    /// Shows other bytes of the PDF (after a page change or its Undo) on the page `page`.
+    func show(_ data: Data, page: Int) {
+        guard let doc = PDFDocument(data: data) else { return }
+        bytes = data
+        pdf = doc
+        pdfView.document = doc
+        if let p = doc.page(at: max(0, min(page, doc.pageCount - 1))) { pdfView.go(to: p) }
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: self)
+    }
+
+    /// Runs the core's page organiser on the bytes, as one undoable step.
+    func organize(_ edits: [PageEditRec], name: String, page: Int) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("voffice-pdf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let input = folder.appendingPathComponent("in.pdf"), output = folder.appendingPathComponent("out.pdf")
+        try bytes.write(to: input)
+        do {
+            try pdfOrganize(input: input.path, edits: edits, output: output.path)
+        } catch {
+            throw FileProblem.from(error)
+        }
+        let result = try Data(contentsOf: output)
+        let before = bytes
+        let pageBefore = pdf.flatMap { doc in pdfView.currentPage.map { doc.index(for: $0) } } ?? 0
+        registerRestore(before, page: pageBefore, name: name)
+        show(result, page: page)
+    }
+
+    private func registerRestore(_ data: Data, page: Int, name: String) {
+        undoManager?.registerUndo(withTarget: self) { doc in
+            let now = doc.bytes
+            let pageNow = doc.pdf.flatMap { d in doc.pdfView.currentPage.map { d.index(for: $0) } } ?? 0
+            doc.registerRestore(now, page: pageNow, name: name)
+            doc.show(data, page: page)
+        }
+        undoManager?.setActionName(name)
+    }
+
+    /// True when the PDF has digital signatures (a page change makes them not valid).
+    func isSigned() -> Bool {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("voffice-sig-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (try? bytes.write(to: file)) != nil else { return false }
+        return !((try? pdfVerifySignatures(input: file.path)) ?? []).isEmpty
     }
 
     override func makeContentController() -> NSViewController { PDFViewController(document: self) }
