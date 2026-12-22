@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The document controller must exist before the shared one is asked for, so that it is the shared one.
         _ = VofficeDocumentController()
+        Prefs.register()
+        Prefs.applyAppearance()
         NSApp.mainMenu = MainMenu.build()
         NSWindow.allowsAutomaticWindowTabbing = true
     }
@@ -24,7 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Windows that the system restores, or files opened from Finder, arrive after launch; open the Library only
         // when none came.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            if NSDocumentController.shared.documents.isEmpty && !NSApp.windows.contains(where: { $0.isVisible }) {
+            if Prefs.opensLibraryAtLaunch, NSDocumentController.shared.documents.isEmpty,
+               !NSApp.windows.contains(where: { $0.isVisible }) {
                 self.showLibrary(nil)
             }
         }
@@ -53,6 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Commands that work with no document open
 
     /// Window > Library (Shift+Cmd+L).
+    /// Voffice > Settings… (Cmd+,).
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.show(sender)
+    }
+
     @objc func showLibrary(_ sender: Any?) {
         LibraryWindowController.shared.showWindow(sender)
         LibraryWindowController.shared.window?.makeKeyAndOrderFront(sender)

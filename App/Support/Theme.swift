@@ -73,6 +73,17 @@ extension Font {
     static var vBody: Font { Font(BrandFont.body as CTFont) }
     static var vData: Font { Font(BrandFont.data as CTFont) }
     static var vDataLarge: Font { Font(BrandFont.dataLarge as CTFont) }
+
+    /// The Library's list styles, scaled by Settings > General > Text size in lists.
+    static func vListName(_ size: Int) -> Font {
+        Font(BrandFont.font(BrandFont.atkinson, size: 13 * Prefs.listScale(size), weight: 500) as CTFont)
+    }
+    static func vListBody(_ size: Int) -> Font {
+        Font(BrandFont.font(BrandFont.atkinson, size: 13 * Prefs.listScale(size), weight: 400) as CTFont)
+    }
+    static func vListData(_ size: Int) -> Font {
+        Font(BrandFont.font(BrandFont.paperMono, size: 11 * Prefs.listScale(size), weight: 400) as CTFont)
+    }
 }
 
 /// Dates in lists, short (guide 5.3): the time for today, the day and month this year, the year too for another year.

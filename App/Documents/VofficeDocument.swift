@@ -27,7 +27,8 @@ class VofficeDocument: NSDocument {
 
     // Documents save on their own (guide section 4.1). A save over a file that the core says can lose content asks
     // first (SaveLossSheet.swift): until the person says Save, autosave writes to a separate file and the original stays.
-    override class var autosavesInPlace: Bool { true }
+    // Settings > General can turn autosave off.
+    override class var autosavesInPlace: Bool { Prefs.autosaves }
     override class var preservesVersions: Bool { true }
     override class func canConcurrentlyReadDocuments(ofType typeName: String) -> Bool { true }
 
@@ -154,8 +155,13 @@ class VofficeDocument: NSDocument {
         askBeforeLossySave(losses, closing: true) { [weak self] choice in
             guard let self else { return }
             switch choice {
-            case .save:
+            case .save where type(of: self).autosavesInPlace:
                 self.closeAfterAnswer(delegate, shouldCloseSelector, contextInfo)
+            case .save:
+                // Without autosave, the close would ask "Do you want to save" again: save here, then close.
+                self.save(to: url, ofType: type, for: .saveOperation) { error in
+                    self.answerClose(delegate, shouldCloseSelector, contextInfo, error == nil)
+                }
             case .saveCopy:
                 self.answerClose(delegate, shouldCloseSelector, contextInfo, false)
                 self.saveCopyAs()
@@ -173,6 +179,12 @@ class VofficeDocument: NSDocument {
 
     private func closeAfterAnswer(_ delegate: Any, _ selector: Selector?, _ contextInfo: UnsafeMutableRawPointer?) {
         super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    // A new file is saved first in the folder of Settings > General.
+    override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
+        if fileURL == nil, let folder = Prefs.newFilesFolder { savePanel.directoryURL = folder }
+        return super.prepareSavePanel(savePanel)
     }
 
     /// The file for autosaves while a save over the original waits for the person's answer.

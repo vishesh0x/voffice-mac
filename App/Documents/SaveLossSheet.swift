@@ -32,7 +32,7 @@ extension VofficeDocument {
     /// itself then shows the error).
     func lossQuestion(for url: URL, ofType typeName: String) -> [SaveLoss] {
         guard let own = fileURL, own.standardizedFileURL == url.standardizedFileURL, !opensAsCopy, !lossAccepted,
-              typeName == fileType, !SaveLossMemory.skips(url), originalBytes?.isEmpty == false else { return [] }
+              typeName == fileType, Prefs.asksBeforeLoss, !SaveLossMemory.skips(url), originalBytes?.isEmpty == false else { return [] }
         return (try? prepareSave(ofType: typeName)) ?? []
     }
 

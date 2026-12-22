@@ -136,6 +136,7 @@ extension Notification.Name {
 struct EmptyRecents: View {
     let onNew: () -> Void
     let onOpen: () -> Void
+    @AppStorage(Prefs.listTextSize) private var textSize = 1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -144,7 +145,7 @@ struct EmptyRecents: View {
                 Text("Nothing opened yet").font(.vHeading2).foregroundStyle(Color.ink)
             }
             Text("Open a file, or drag files here. Voffice works offline and keeps your files where they are.")
-                .font(.vBody)
+                .font(.vListBody(textSize))
                 .foregroundStyle(Color.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -197,6 +198,7 @@ struct RecentsList: View {
 
 struct FileRow: View {
     let file: LibraryFile
+    @AppStorage(Prefs.listTextSize) private var textSize = 1
 
     var body: some View {
         HStack(spacing: 10) {
@@ -209,14 +211,14 @@ struct FileRow: View {
             .frame(width: 28, height: 36)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(file.name).font(.vName).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.middle)
-                Text(file.folder).font(.vData).foregroundStyle(Color.inkSecondary).lineLimit(1).truncationMode(.head)
+                Text(file.name).font(.vListName(textSize)).foregroundStyle(Color.ink).lineLimit(1).truncationMode(.middle)
+                Text(file.folder).font(.vListData(textSize)).foregroundStyle(Color.inkSecondary).lineLimit(1).truncationMode(.head)
             }
             Spacer(minLength: 12)
             Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
-                .font(.vData).foregroundStyle(Color.inkSecondary).frame(width: 72, alignment: .trailing)
+                .font(.vListData(textSize)).foregroundStyle(Color.inkSecondary).frame(width: 72, alignment: .trailing)
             Text(ShortDate.string(file.modified))
-                .font(.vData).foregroundStyle(Color.inkSecondary).frame(width: 72, alignment: .trailing)
+                .font(.vListData(textSize)).foregroundStyle(Color.inkSecondary).frame(width: 72, alignment: .trailing)
         }
         .frame(height: 44)
         .accessibilityElement(children: .combine)
