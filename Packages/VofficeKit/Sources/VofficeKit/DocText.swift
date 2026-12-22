@@ -6,6 +6,41 @@ public extension NSAttributedString.Key {
     static let vofficePara = NSAttributedString.Key("in.visheshraghuvanshi.voffice.para")
     /// Set on the label of a list item ("1.\t", "•\t"): drawn, but not part of the paragraph's text.
     static let vofficeListLabel = NSAttributedString.Key("in.visheshraghuvanshi.voffice.listLabel")
+    /// The paragraph a piece of text comes from (a `ParaInfo`), on every character of it and its line end.
+    static let vofficeParaInfo = NSAttributedString.Key("in.visheshraghuvanshi.voffice.paraInfo")
+    /// The run a piece of text comes from (a `RunInfo`): what the file said and how it was drawn.
+    static let vofficeRunInfo = NSAttributedString.Key("in.visheshraghuvanshi.voffice.runInfo")
+}
+
+/// The paragraph of the file behind a piece of text, and how it was drawn, so an edit can be read back into the model.
+/// Text typed after a Return carries the same object: a second paragraph with the same info is a new paragraph.
+public final class ParaInfo: NSObject {
+    public let para: DocPara
+    public let alignment: NSTextAlignment
+    /// A picture, table or text box: drawn as a block that the text editor does not change.
+    public var isBlock: Bool { para.image != nil || para.table != nil || para.textBox != nil }
+
+    init(para: DocPara, alignment: NSTextAlignment) {
+        self.para = para
+        self.alignment = alignment
+    }
+}
+
+/// The run of the file behind a piece of text, with the font, colour and lines it was drawn with.
+public final class RunInfo: NSObject {
+    public let run: DocRun
+    let font: NSFont
+    let color: NSColor
+    let underline: Int
+    let strike: Int
+
+    init(run: DocRun, attributes: [NSAttributedString.Key: Any]) {
+        self.run = run
+        font = attributes[.font] as? NSFont ?? NSFont.systemFont(ofSize: 11)
+        color = attributes[.foregroundColor] as? NSColor ?? .black
+        underline = attributes[.underlineStyle] as? Int ?? 0
+        strike = attributes[.strikethroughStyle] as? Int ?? 0
+    }
 }
 
 /// Paragraph styles in the order of the core's `PStyle` (the numbers cross the bridge).
@@ -49,8 +84,9 @@ public enum ParaStyle: UInt8, CaseIterable {
 /// The document as AppKit text: one text paragraph per core paragraph, pictures and tables as attachments and text
 /// tables, in the fonts, sizes, colours and spacing of the file. Pages always draw as paper (black text on white,
 /// whatever the system appearance), as on Android.
-public struct DocText {
+public final class DocText {
     public let doc: DocData
+    private var infos: [Int: ParaInfo] = [:]
     /// The width of the text column, in points.
     public let textWidth: CGFloat
 
@@ -94,8 +130,19 @@ public struct DocText {
 
     func paraBreakAttributes(_ i: Int, _ p: DocPara) -> [NSAttributedString.Key: Any] {
         let l = look(of: p)
-        return [.font: Self.font(family: l.font, size: CGFloat(l.sizePt), bold: l.bold, italic: l.italic),
-                .paragraphStyle: paragraphStyle(p, l), .vofficePara: i]
+        let style = paragraphStyle(p, l)
+        var attrs: [NSAttributedString.Key: Any] = [.font: Self.font(family: l.font, size: CGFloat(l.sizePt), bold: l.bold, italic: l.italic),
+                                                    .paragraphStyle: style, .vofficePara: i, .foregroundColor: NSColor.black]
+        attrs[.vofficeParaInfo] = info(i, p, style)
+        return attrs
+    }
+
+    /// One info object per paragraph, shared by all its characters.
+    func info(_ index: Int, _ p: DocPara, _ style: NSParagraphStyle) -> ParaInfo {
+        if let i = infos[index] { return i }
+        let i = ParaInfo(para: p, alignment: style.alignment)
+        infos[index] = i
+        return i
     }
 
     func paragraph(_ i: Int, _ p: DocPara, number: Int) -> NSAttributedString {
@@ -106,12 +153,15 @@ public struct DocText {
         }
         if let image = p.image {
             let s = NSMutableAttributedString(attributedString: pictureText(image))
-            s.addAttributes([.paragraphStyle: style, .vofficePara: i], range: NSRange(location: 0, length: s.length))
+            s.addAttributes([.paragraphStyle: style, .vofficePara: i, .vofficeParaInfo: info(i, p, style)],
+                            range: NSRange(location: 0, length: s.length))
             return s
         }
         let out = NSMutableAttributedString()
         if let box = p.textBox {
-            return textBoxText(box, index: i, look: l)
+            let s = NSMutableAttributedString(attributedString: textBoxText(box, index: i, look: l))
+            s.addAttribute(.vofficeParaInfo, value: info(i, p, style), range: NSRange(location: 0, length: s.length))
+            return s
         }
         let kind = ParaStyle(rawValue: p.style)
         if kind == .bullet || kind == .number {
@@ -127,13 +177,16 @@ public struct DocText {
             attrs[.paragraphStyle] = style
             attrs[.vofficePara] = i
             attrs[.vofficeListLabel] = true
+            attrs[.vofficeParaInfo] = info(i, p, style)
             attrs.removeValue(forKey: .link)
             out.append(NSAttributedString(string: label + "\t", attributes: attrs))
         }
         for run in p.runs {
             var attrs = runAttributes(run, look: l)
+            attrs[.vofficeRunInfo] = RunInfo(run: run, attributes: attrs)
             attrs[.paragraphStyle] = style
             attrs[.vofficePara] = i
+            attrs[.vofficeParaInfo] = info(i, p, style)
             out.append(NSAttributedString(string: run.caps ? run.text.uppercased() : run.text, attributes: attrs))
         }
         if p.runs.isEmpty || out.length == 0 {
@@ -320,12 +373,14 @@ public struct DocText {
                 var attrs = runAttributes(run, look: l)
                 attrs[.paragraphStyle] = style
                 attrs[.vofficePara] = index
+                attrs[.vofficeParaInfo] = info(index, doc.paras[index], NSParagraphStyle.default)
                 out.append(NSAttributedString(string: run.text, attributes: attrs))
             }
             // Each cell paragraph ends with a newline: AppKit ends a table cell at the end of its last paragraph.
             var end = runAttributes(nil, look: l)
             end[.paragraphStyle] = style
             end[.vofficePara] = index
+            end[.vofficeParaInfo] = info(index, doc.paras[index], NSParagraphStyle.default)
             out.append(NSAttributedString(string: "\n", attributes: end))
         }
         return out
