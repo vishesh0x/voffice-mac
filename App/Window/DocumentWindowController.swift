@@ -182,6 +182,20 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
                 for sub in v.subviews { walk(sub, depth + 1) }
             }
             if let root = window.contentView { walk(root, 0) }
+            // Draw the content into a bitmap and read two pixels: the middle of the content and a point near its
+            // left edge. If the bitmap has the page and desk colours but the screen does not, something covers the
+            // content; if the bitmap has the window colour too, our views do not draw.
+            if let root = window.contentView, let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
+                root.cacheDisplay(in: root.bounds, to: rep)
+                func sample(_ x: CGFloat, _ y: CGFloat) -> String {
+                    let px = Int(x * CGFloat(rep.pixelsWide) / max(root.bounds.width, 1))
+                    let py = Int(y * CGFloat(rep.pixelsHigh) / max(root.bounds.height, 1))
+                    return rep.colorAt(x: px, y: py).map { String(describing: $0.usingColorSpace(.sRGB) ?? $0) } ?? "none"
+                }
+                print("voffice-draw: middle \(sample(root.bounds.midX, root.bounds.midY))")
+                print("voffice-draw: left edge \(sample(40, root.bounds.midY))")
+                print("voffice-draw: window background \(String(describing: NSColor.windowBackgroundColor.usingColorSpace(.sRGB)))")
+            }
             // The views above the content view (title bar, toolbar), to find a view that covers the content.
             if let frameView = window.contentView?.superview {
                 for sub in frameView.subviews where sub !== window.contentView {
