@@ -222,6 +222,13 @@ enum MainMenu {
                             String(utf16CodeUnits: [unichar(NSPageUpFunctionKey)], count: 1), [])
         m.addItem(next)
         m.addItem(previous)
+        m.addItem(.separator())
+        m.addItem(item("New Slide", #selector(SlidesDocument.addSlide(_:)), "n", [.command, .shift]))
+        m.addItem(item("Duplicate Slide", #selector(SlidesDocument.duplicateSlide(_:)), "d"))
+        m.addItem(item("Delete Slide", #selector(SlidesDocument.deleteSlide(_:))))
+        m.addItem(.separator())
+        m.addItem(item("Move Slide Up", #selector(SlidesDocument.moveSlideUp(_:)), String(utf16CodeUnits: [unichar(NSUpArrowFunctionKey)], count: 1), [.command, .option]))
+        m.addItem(item("Move Slide Down", #selector(SlidesDocument.moveSlideDown(_:)), String(utf16CodeUnits: [unichar(NSDownArrowFunctionKey)], count: 1), [.command, .option]))
         return m
     }
 

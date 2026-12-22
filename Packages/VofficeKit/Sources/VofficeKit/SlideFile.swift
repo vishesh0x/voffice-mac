@@ -52,6 +52,20 @@ public final class SlideFile {
         }
     }
 
+    /// The package as it is now, for Undo (`restored(_:)` reads it back).
+    public func snapshot() -> Data { handle.write() }
+
+    /// A presentation of the same kind from bytes that `snapshot()` gave.
+    public func restored(_ bytes: Data) throws -> SlideFile {
+        do {
+            let entries = try deckPackageEntries(data: bytes)
+            let h = format.id == "odp" ? try DeckHandle.odp(entries: entries) : try DeckHandle.pptx(entries: entries)
+            return SlideFile(handle: h, format: format)
+        } catch {
+            throw FileProblem.from(error)
+        }
+    }
+
     /// The slides as plain records, to draw.
     public func deck() -> SlideDeck { handle.deck() }
 

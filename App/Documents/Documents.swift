@@ -92,6 +92,76 @@ final class SlidesDocument: VofficeDocument {
         deckChanged()
     }
 
+    // MARK: Slides (add, duplicate, delete, move)
+
+    /// Changes the slides as one undoable step: Undo puts back the whole package as it was.
+    private func changeSlides(_ name: String, _ change: (DeckHandle) -> Int?) {
+        guard let file = slides else { return }
+        let before = file.snapshot()
+        let shownBefore = currentSlide
+        guard let shown = change(file.handle) else { return }
+        undoManager?.registerUndo(withTarget: self) { doc in doc.restoreSlides(before, shown: shownBefore, name: name) }
+        undoManager?.setActionName(name)
+        deckChanged()
+        currentSlide = max(0, min(shown, deck.slides.count - 1))
+    }
+
+    private func restoreSlides(_ bytes: Data, shown: Int, name: String) {
+        guard let file = slides, let back = try? file.restored(bytes) else { return }
+        let now = file.snapshot()
+        let shownNow = currentSlide
+        slides = back
+        undoManager?.registerUndo(withTarget: self) { doc in doc.restoreSlides(now, shown: shownNow, name: name) }
+        undoManager?.setActionName(name)
+        deckChanged()
+        currentSlide = max(0, min(shown, deck.slides.count - 1))
+    }
+
+    /// Slide > New Slide (Shift+Cmd+N): a Title and Content slide after the current one.
+    @objc func addSlide(_ sender: Any?) {
+        let layouts = slideLayoutIds()
+        let layout = layouts.count > 1 ? layouts[1] : (layouts.first ?? 0)
+        let at = currentSlide
+        changeSlides("New Slide") { h in h.addSlide(after: Int32(at), layout: Int32(layout), texts: []) ? at + 1 : nil }
+    }
+
+    /// Slide > Duplicate Slide (Cmd+D in the navigator).
+    @objc func duplicateSlide(_ sender: Any?) {
+        let at = currentSlide
+        changeSlides("Duplicate Slide") { h in
+            h.duplicate(i: Int32(at))
+            return at + 1
+        }
+    }
+
+    /// Slide > Delete Slide; the last slide stays.
+    @objc func deleteSlide(_ sender: Any?) {
+        guard deck.slides.count > 1 else { NSSound.beep(); return }
+        let at = currentSlide
+        changeSlides("Delete Slide") { h in
+            h.delete(i: Int32(at))
+            return at
+        }
+    }
+
+    @objc func moveSlideUp(_ sender: Any?) {
+        let at = currentSlide
+        guard at > 0 else { NSSound.beep(); return }
+        changeSlides("Move Slide") { h in
+            h.moveSlide(i: Int32(at), to: Int32(at - 1))
+            return at - 1
+        }
+    }
+
+    @objc func moveSlideDown(_ sender: Any?) {
+        let at = currentSlide
+        guard at + 1 < deck.slides.count else { NSSound.beep(); return }
+        changeSlides("Move Slide") { h in
+            h.moveSlide(i: Int32(at), to: Int32(at + 1))
+            return at + 1
+        }
+    }
+
     override func makeWindowControllers() {
         // A new untitled presentation has no file to read: it starts with one title slide.
         if slides == nil { slides = try? SlideFile.new() }
