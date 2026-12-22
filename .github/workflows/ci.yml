@@ -16,7 +16,10 @@ jobs:
           large=$(find . -path ./.git -prune -o -type f -size +2M -print)
           if [ -n "$large" ]; then echo "Files over 2 MB:"; echo "$large"; exit 1; fi
   mac:
-    runs-on: macos-15-intel
+    # GitHub's hosted macOS runners did not take this job on 22 Dec 2026 ("not acquired by Runner of type hosted").
+    # To build on your own Mac instead, add it as a self-hosted runner (Settings > Actions > Runners) and set the
+    # repository variable MAC_RUNNER to self-hosted (Settings > Secrets and variables > Actions > Variables).
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -26,7 +29,7 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
-          brew install xcodegen
+          command -v xcodegen >/dev/null || brew install xcodegen
           cd voffice-core/rust && (rustup show active-toolchain || rustup toolchain install)
       - uses: Swatinem/rust-cache@v2
         with:
