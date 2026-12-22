@@ -51,9 +51,9 @@ struct LibraryFile: Identifiable, Hashable {
     /// for a file that Voffice cannot open.
     var ink: NSColor {
         if let family { return Palette.kind(family) }
-        if let type = UTType(filenameExtension: url.pathExtension) {
-            if type.conforms(to: .image) { return Palette.kindImage }
-            if type.conforms(to: .text) || type.conforms(to: .sourceCode) { return Palette.kind(.document) }
+        if let fileType = UTType(filenameExtension: url.pathExtension) {
+            if fileType.conforms(to: .image) { return Palette.kindImage }
+            if fileType.conforms(to: .text) || fileType.conforms(to: .sourceCode) { return Palette.kind(.document) }
         }
         return Palette.inkSecondary
     }
@@ -275,7 +275,7 @@ struct RecentsList: View {
             .focusEffectDisabled()
             .onKeyPress(.downArrow) { move(1, proxy); return .handled }
             .onKeyPress(.upArrow) { move(-1, proxy); return .handled }
-            .onKeyPress(.return) { open(flat.filter(selection.contains)); return .handled }
+            .onKeyPress(.return) { open(flat.filter { selection.contains($0) }); return .handled }
             .onKeyPress(keys: ["a"]) { press in
                 guard press.modifiers.contains(.command) else { return .ignored }
                 selection = Set(flat)

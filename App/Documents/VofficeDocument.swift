@@ -129,8 +129,8 @@ class VofficeDocument: NSDocument {
 
     // File > Save over a file that can lose content asks first (SaveLossSheet.swift).
     override func save(_ sender: Any?) {
-        guard let url = fileURL, let type = fileType else { super.save(sender); return }
-        let losses = lossQuestion(for: url, ofType: type)
+        guard let url = fileURL, let fileTypeName = fileType else { super.save(sender); return }
+        let losses = lossQuestion(for: url, ofType: fileTypeName)
         dropPreparedSave()
         guard !losses.isEmpty else { super.save(sender); return }
         askBeforeLossySave(losses, closing: false) { [weak self] choice in
@@ -147,11 +147,11 @@ class VofficeDocument: NSDocument {
     // With autosave, closing a window saves without a question. A file that can lose content asks first.
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
-        guard isDocumentEdited, let url = fileURL, let type = fileType else {
+        guard isDocumentEdited, let url = fileURL, let fileTypeName = fileType else {
             super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
             return
         }
-        let losses = lossQuestion(for: url, ofType: type)
+        let losses = lossQuestion(for: url, ofType: fileTypeName)
         dropPreparedSave()
         guard !losses.isEmpty else {
             super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
@@ -160,11 +160,11 @@ class VofficeDocument: NSDocument {
         askBeforeLossySave(losses, closing: true) { [weak self] choice in
             guard let self else { return }
             switch choice {
-            case .save where type(of: self).autosavesInPlace:
+            case .save where Self.autosavesInPlace:
                 self.closeAfterAnswer(delegate, shouldCloseSelector, contextInfo)
             case .save:
                 // Without autosave, the close would ask "Do you want to save" again: save here, then close.
-                self.save(to: url, ofType: type, for: .saveOperation) { error in
+                self.save(to: url, ofType: fileTypeName, for: .saveOperation) { error in
                     self.answerClose(delegate, shouldCloseSelector, contextInfo, error == nil)
                 }
             case .saveCopy:
