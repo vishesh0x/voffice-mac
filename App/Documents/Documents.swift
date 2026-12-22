@@ -119,6 +119,43 @@ final class SlidesDocument: VofficeDocument {
         parts.append((format?.id ?? "pptx").uppercased())
         return parts.joined(separator: "  ·  ")
     }
+
+    // MARK: Play
+
+    /// Play > Play Slideshow (Opt+Cmd+P): from the selected slide.
+    @objc func playSlideshow(_ sender: Any?) {
+        windowControllers.first?.window?.makeFirstResponder(nil)
+        SlideShow.play(deck, from: currentSlide)
+    }
+
+    /// Play > Play from Start (Opt+Shift+Cmd+P).
+    @objc func playFromStart(_ sender: Any?) {
+        windowControllers.first?.window?.makeFirstResponder(nil)
+        SlideShow.play(deck, from: 0)
+    }
+
+    /// Play > Rehearse Slideshow: the presenter display in a window.
+    @objc func rehearseSlideshow(_ sender: Any?) {
+        SlideShow.play(deck, from: currentSlide, rehearse: true)
+    }
+
+    /// Play > Use Presenter Display: with two displays, the presenter display shows on the other one.
+    @objc func toggleUsePresenterDisplay(_ sender: Any?) {
+        let on = UserDefaults.standard.bool(forKey: Prefs.usePresenterDisplay)
+        UserDefaults.standard.set(!on, forKey: Prefs.usePresenterDisplay)
+    }
+
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(toggleUsePresenterDisplay(_:)):
+            (item as? NSMenuItem)?.state = UserDefaults.standard.bool(forKey: Prefs.usePresenterDisplay) ? .on : .off
+            return true
+        case #selector(playSlideshow(_:)), #selector(playFromStart(_:)), #selector(rehearseSlideshow(_:)):
+            return deck.slides.contains { !$0.hidden }
+        default:
+            return super.validateUserInterfaceItem(item)
+        }
+    }
 }
 
 /// A PDF, shown with PDFKit; every change to the file goes through the core.

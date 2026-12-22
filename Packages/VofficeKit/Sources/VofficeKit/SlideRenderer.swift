@@ -7,7 +7,10 @@ import CoreGraphics
 ///
 /// The context must be flipped: the origin at the top left of the slide and y going down.
 public enum SlideRenderer {
-    public static func draw(_ slide: DeckSlide, wPt: Float, in ctx: CGContext, size: CGSize) {
+    /// `states`: the look of animated shapes at one moment of the slide show (the core's `SlideTimeline.stateAt`), by
+    /// shape key. A shape that is not in it is drawn as it is.
+    public static func draw(_ slide: DeckSlide, wPt: Float, in ctx: CGContext, size: CGSize,
+                            states: [Int32: SlideShapeState] = [:]) {
         let w = size.width, h = size.height
         let bg = slide.bg.map { Argb.color($0, keepAlpha: true) } ?? .white
         ctx.setFillColor(bg.cgColor)
@@ -18,10 +21,26 @@ public enum SlideRenderer {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         for shape in slide.shapes {
             let box = CGRect(x: CGFloat(shape.x) * w, y: CGFloat(shape.y) * h, width: CGFloat(shape.w) * w, height: CGFloat(shape.h) * h)
+            let state = shape.key.flatMap { states[$0] }
+            if let state, !state.visible || state.opacity <= 0 { continue }
             ctx.saveGState()
-            if shape.rotation != 0 {
+            var rotation = CGFloat(shape.rotation)
+            if let state {
+                ctx.translateBy(x: CGFloat(state.dx) * w, y: CGFloat(state.dy) * h)
+                if state.scale != 1 {
+                    ctx.translateBy(x: box.midX, y: box.midY)
+                    ctx.scaleBy(x: CGFloat(state.scale), y: CGFloat(state.scale))
+                    ctx.translateBy(x: -box.midX, y: -box.midY)
+                }
+                rotation += CGFloat(state.rotationDeg)
+                if state.opacity < 1 {
+                    ctx.setAlpha(CGFloat(state.opacity))
+                    ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
+            }
+            if rotation != 0 {
                 ctx.translateBy(x: box.midX, y: box.midY)
-                ctx.rotate(by: CGFloat(shape.rotation) * .pi / 180)
+                ctx.rotate(by: rotation * .pi / 180)
                 ctx.translateBy(x: -box.midX, y: -box.midY)
             }
             if let shadow = shape.look?.shadow { drawShadow(ctx, shape, shadow, box, k) }
@@ -42,6 +61,7 @@ public enum SlideRenderer {
                 let onDark = fill.map { luminance($0.color) < 0.4 } ?? dark
                 drawText(shape, box, k, dark: onDark)
             }
+            if let state, state.opacity < 1 { ctx.endTransparencyLayer() }
             ctx.restoreGState()
         }
         NSGraphicsContext.restoreGraphicsState()

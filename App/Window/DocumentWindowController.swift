@@ -38,7 +38,11 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     private var folioObserver: NSObjectProtocol?
     private weak var contributor: FolioContributor?
 
+    /// The kind of document (the toolbar asks before the document is set on the controller).
+    private let family: DocumentFamily
+
     init(document: VofficeDocument) {
+        family = type(of: document).family
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: true)
@@ -141,11 +145,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     // MARK: Toolbar
 
     static let share = NSToolbarItem.Identifier("share")
+    static let play = NSToolbarItem.Identifier("play")
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         var ids: [NSToolbarItem.Identifier] = []
         if sidebarItem != nil { ids += [.toggleSidebar, .sidebarTrackingSeparator] }
-        ids += [.flexibleSpace, Self.share, .inspectorTrackingSeparator, .toggleInspector]
+        ids.append(.flexibleSpace)
+        if family == .slides { ids.append(Self.play) }
+        ids += [Self.share, .inspectorTrackingSeparator, .toggleInspector]
         return ids
     }
 
@@ -156,6 +163,18 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
+        case Self.play:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = "Play"
+            item.toolTip = "Play Slideshow (⌥⌘P)"
+            item.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Play")
+            item.action = #selector(SlidesDocument.playSlideshow(_:))
+            item.isBordered = true
+            #if compiler(>=6.2)
+            // macOS 26: the prominent style (Liquid Glass with the accent tint), as the guide asks for Play.
+            if #available(macOS 26.0, *) { item.style = .prominent }
+            #endif
+            return item
         case Self.share:
             let item = NSSharingServicePickerToolbarItem(itemIdentifier: id)
             item.label = "Share"

@@ -9,10 +9,13 @@ enum Prefs {
     static let libraryAtLaunch = "OpenLibraryWhenEmpty"
     static let appearance = "Appearance"
     static let newFileFolder = "NewFileFolder"
+    static let fadeWhenReduceMotion = "FadeWhenReduceMotion"
+    static let usePresenterDisplay = "UsePresenterDisplay"
 
     static func register() {
         UserDefaults.standard.register(defaults: [
             autosave: true, askBeforeLoss: true, listTextSize: 1, libraryAtLaunch: true, appearance: 0,
+            fadeWhenReduceMotion: true, usePresenterDisplay: true,
         ])
     }
 
@@ -143,6 +146,7 @@ private struct GeneralSettings: View {
 
 private struct AppearanceSettings: View {
     @AppStorage(Prefs.appearance) private var appearance = 0
+    @AppStorage(Prefs.fadeWhenReduceMotion) private var fade = true
 
     var body: some View {
         Form {
@@ -152,6 +156,7 @@ private struct AppearanceSettings: View {
                 Text("Dark").tag(2)
             }
             .pickerStyle(.radioGroup)
+            Toggle("Play slide transitions as a fade when Reduce Motion is on", isOn: $fade)
         }
         .formStyle(.grouped)
         .onChange(of: appearance) { Prefs.applyAppearance() }

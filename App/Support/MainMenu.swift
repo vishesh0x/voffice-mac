@@ -12,6 +12,7 @@ enum MainMenu {
         main.addItem(submenu(formatMenu()))
         main.addItem(submenu(viewMenu()))
         main.addItem(submenu(slideMenu()))
+        main.addItem(submenu(playMenu()))
         main.addItem(submenu(toolsMenu()))
         let window = windowMenu()
         main.addItem(submenu(window))
@@ -209,6 +210,20 @@ enum MainMenu {
         return m
     }
 
+    /// Play (slides only, guide section 12).
+    static func playMenu() -> NSMenu {
+        let m = NSMenu(title: "Play")
+        m.addItem(item("Play Slideshow", #selector(SlidesDocument.playSlideshow(_:)), "p", [.command, .option]))
+        m.addItem(item("Play from Start", #selector(SlidesDocument.playFromStart(_:)), "p", [.command, .option, .shift]))
+        m.addItem(item("Rehearse Slideshow", #selector(SlidesDocument.rehearseSlideshow(_:))))
+        m.addItem(.separator())
+        let displays = NSMenu(title: "Presentation Display")
+        displays.delegate = PresentationDisplayMenu.shared
+        m.addItem(submenu(displays))
+        m.addItem(item("Use Presenter Display", #selector(SlidesDocument.toggleUsePresenterDisplay(_:))))
+        return m
+    }
+
     /// PDF tools that act on the open PDF.
     static func toolsMenu() -> NSMenu {
         let m = NSMenu(title: "Tools")
@@ -229,5 +244,26 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))))
         return m
+    }
+}
+
+/// Play > Presentation Display: one item for each display, filled when the menu opens.
+final class PresentationDisplayMenu: NSObject, NSMenuDelegate {
+    static let shared = PresentationDisplayMenu()
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let chosen = SlideShow.presentationScreen()
+        for screen in NSScreen.screens {
+            let item = NSMenuItem(title: screen.localizedName, action: #selector(pick(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = screen.localizedName
+            item.state = screen == chosen ? .on : .off
+            menu.addItem(item)
+        }
+    }
+
+    @objc func pick(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(sender.representedObject as? String, forKey: "PresentationDisplay")
     }
 }
