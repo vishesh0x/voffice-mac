@@ -32,6 +32,8 @@ struct LibraryFile: Identifiable, Hashable {
     let folderPath: String
     let size: Int64
     let modified: Date
+    /// When Voffice last opened the file (or, if it does not know, when the file last changed).
+    let opened: Date
     let family: DocumentFamily?
     var id: URL { url }
 
@@ -44,6 +46,7 @@ struct LibraryFile: Identifiable, Hashable {
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         size = Int64(values?.fileSize ?? 0)
         modified = values?.contentModificationDate ?? .distantPast
+        opened = OpenedDates.date(url) ?? modified
         family = FileFormat(formatVariant(ext: formatExt(name: url.lastPathComponent)) ?? formatExt(name: url.lastPathComponent)).family
     }
 
@@ -64,6 +67,26 @@ struct LibraryFile: Identifiable, Hashable {
         f.countStyle = .file
         f.allowedUnits = [.useKB, .useMB, .useGB]
         return f.string(fromByteCount: max(size, 1))
+    }
+}
+
+/// When Voffice last opened each file, so that Recents groups by the day a file was opened, not by the day it was
+/// last changed (review 1, R2-7).
+enum OpenedDates {
+    private static let key = "OpenedDates"
+
+    static func mark(_ url: URL) {
+        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+        all[url.standardizedFileURL.path] = Date().timeIntervalSince1970
+        if all.count > 300 {
+            for (path, _) in all.sorted(by: { $0.value < $1.value }).prefix(all.count - 300) { all[path] = nil }
+        }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+
+    static func date(_ url: URL) -> Date? {
+        let all = UserDefaults.standard.dictionary(forKey: key) as? [String: Double]
+        return all?[url.standardizedFileURL.path].map { Date(timeIntervalSince1970: $0) }
     }
 }
 
@@ -113,7 +136,7 @@ final class LibraryModel: ObservableObject {
     /// The recent files in day groups, newest first: "TODAY · 22 DEC", "YESTERDAY · 21 DEC", "28 NOV", "20 AUG 2025".
     var groups: [DayGroup] {
         let cal = Calendar.current
-        let byDay = Dictionary(grouping: recents) { cal.startOfDay(for: $0.modified) }
+        let byDay = Dictionary(grouping: recents) { cal.startOfDay(for: $0.opened) }
         return byDay.keys.sorted(by: >).map { day in
             let sameYear = cal.component(.year, from: day) == cal.component(.year, from: Date())
             let date = (sameYear ? day.formatted(.dateTime.day().month(.abbreviated))
@@ -122,7 +145,7 @@ final class LibraryModel: ObservableObject {
             if cal.isDateInToday(day) { title = "TODAY · \(date)" }
             else if cal.isDateInYesterday(day) { title = "YESTERDAY · \(date)" }
             else { title = date }
-            return DayGroup(title: title, files: (byDay[day] ?? []).sorted { $0.modified > $1.modified })
+            return DayGroup(title: title, files: (byDay[day] ?? []).sorted { $0.opened > $1.opened })
         }
     }
 }

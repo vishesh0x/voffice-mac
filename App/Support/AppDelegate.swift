@@ -161,6 +161,7 @@ final class VofficeDocumentController: NSDocumentController {
     // A file that the core opens as a copy becomes an untitled document, so that a save never writes over it.
     override func makeDocument(withContentsOf url: URL, ofType typeName: String) throws -> NSDocument {
         let document = try super.makeDocument(withContentsOf: url, ofType: typeName)
+        OpenedDates.mark(url)
         (document as? VofficeDocument)?.becomeCopyIfNeeded()
         return document
     }
