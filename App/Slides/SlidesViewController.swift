@@ -248,6 +248,10 @@ final class SlideNavigatorController: NSViewController, NSTableViewDataSource, N
     let document: SlidesDocument
     let table = NSTableView()
     private var thumbs: [Int: NSImage] = [:]
+    /// The slides that the thumbnails show, to drop only the thumbnails of changed slides (review 1, R2-12).
+    private var shown: [DeckSlide] = []
+    private var pending = Set<Int>()
+    private let renderQueue = DispatchQueue(label: "voffice.slide-thumbnails", qos: .userInitiated)
 
     init(document: SlidesDocument) {
         self.document = document
@@ -283,9 +287,20 @@ final class SlideNavigatorController: NSViewController, NSTableViewDataSource, N
     }
 
     @objc func deckChanged() {
-        thumbs.removeAll()
+        let slides = document.deck.slides
+        // Notes do not change a thumbnail; a slide whose shapes, background or hidden state changed is drawn again.
+        func look(_ s: DeckSlide) -> DeckSlide {
+            DeckSlide(shapes: s.shapes, bg: s.bg, notes: "", transition: 0, hidden: s.hidden, fx: nil, anims: [])
+        }
+        if slides.count != shown.count {
+            thumbs.removeAll()
+        } else {
+            for i in slides.indices where look(slides[i]) != look(shown[i]) { thumbs[i] = nil }
+        }
+        let changed = slides.count != shown.count || slides.indices.contains { thumbs[$0] == nil }
+        shown = slides
         table.rowHeight = thumbHeight + 12
-        table.reloadData()
+        if changed { table.reloadData() }
         selectionFromDocument()
     }
 
@@ -303,18 +318,33 @@ final class SlideNavigatorController: NSViewController, NSTableViewDataSource, N
         if table.selectedRow >= 0, table.selectedRow != document.currentSlide { document.currentSlide = table.selectedRow }
     }
 
+    /// The thumbnail of slide `i`, or nil while it is drawn off the main thread (the row is reloaded when it is ready).
     func thumbnail(_ i: Int) -> NSImage? {
         if let t = thumbs[i] { return t }
         let deck = document.deck
-        guard deck.slides.indices.contains(i),
-              let cg = SlideRenderer.image(deck.slides[i], deck: deck, pixelWidth: 320) else { return nil }
-        let image = NSImage(cgImage: cg, size: NSSize(width: 160, height: thumbHeight))
-        thumbs[i] = image
-        return image
+        guard deck.slides.indices.contains(i), !pending.contains(i) else { return nil }
+        pending.insert(i)
+        let slide = deck.slides[i]
+        let size = NSSize(width: 160, height: thumbHeight)
+        let scale = view.window?.backingScaleFactor ?? 2
+        renderQueue.async { [weak self] in
+            let cg = SlideRenderer.image(slide, deck: deck, pixelWidth: Int(160 * scale))
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.pending.remove(i)
+                guard let cg, self.document.deck.slides.indices.contains(i) else { return }
+                self.thumbs[i] = NSImage(cgImage: cg, size: size)
+                if i < self.table.numberOfRows {
+                    self.table.reloadData(forRowIndexes: IndexSet(integer: i), columnIndexes: IndexSet(integer: 0))
+                }
+            }
+        }
+        return nil
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = SlideThumbCell()
+        let deck = document.deck
+        let cell = SlideThumbCell(aspect: CGFloat(max(deck.wPt, 1)) / CGFloat(max(deck.hPt, 1)))
         cell.number.stringValue = "\(row + 1)"
         cell.image.image = thumbnail(row)
         let hidden = document.deck.slides.indices.contains(row) && document.deck.slides[row].hidden
@@ -328,7 +358,8 @@ final class SlideThumbCell: NSTableCellView {
     let number = NSTextField(labelWithString: "")
     let image = NSImageView()
 
-    init() {
+    /// `aspect`: the deck's width over its height (16:9, 4:3 ...).
+    init(aspect: CGFloat) {
         super.init(frame: .zero)
         number.font = BrandFont.data
         number.textColor = Palette.inkSecondary
@@ -351,7 +382,7 @@ final class SlideThumbCell: NSTableCellView {
             image.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
             image.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             image.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            image.widthAnchor.constraint(equalTo: image.heightAnchor, multiplier: 16.0 / 9.0, constant: 0).withPriority(.defaultHigh),
+            image.widthAnchor.constraint(equalTo: image.heightAnchor, multiplier: aspect, constant: 0).withPriority(.defaultHigh),
         ])
     }
 
