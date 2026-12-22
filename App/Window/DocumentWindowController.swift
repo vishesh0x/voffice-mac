@@ -168,10 +168,26 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
             func walk(_ v: NSView, _ depth: Int) {
                 guard depth < 9 else { return }
                 let pad = String(repeating: "  ", count: depth)
-                print("voffice-views: \(pad)\(type(of: v)) \(v.frame) hidden=\(v.isHidden) alpha=\(v.alphaValue)")
+                var extra = " bounds=\(v.bounds) layer=\(v.layer != nil) wantsLayer=\(v.wantsLayer) opaque=\(v.isOpaque)"
+                extra += " appearance=\(v.effectiveAppearance.name.rawValue)"
+                if let scroll = v as? NSScrollView {
+                    extra += " magnification=\(scroll.magnification) visible=\(scroll.documentVisibleRect)"
+                    extra += " insets=\(scroll.contentInsets) drawsBackground=\(scroll.drawsBackground)"
+                }
+                if let text = v as? NSTextView {
+                    extra += " chars=\(text.textStorage?.length ?? -1) textColor=\(String(describing: text.textColor))"
+                }
+                if let bg = v.layer?.backgroundColor { extra += " layerBackground=\(bg)" }
+                print("voffice-views: \(pad)\(type(of: v)) \(v.frame) hidden=\(v.isHidden) alpha=\(v.alphaValue)\(extra)")
                 for sub in v.subviews { walk(sub, depth + 1) }
             }
             if let root = window.contentView { walk(root, 0) }
+            // The views above the content view (title bar, toolbar), to find a view that covers the content.
+            if let frameView = window.contentView?.superview {
+                for sub in frameView.subviews where sub !== window.contentView {
+                    print("voffice-views: frame-sibling \(type(of: sub)) \(sub.frame) hidden=\(sub.isHidden) alpha=\(sub.alphaValue)")
+                }
+            }
         }
     }
     #endif
@@ -248,7 +264,7 @@ final class FolioContainer: NSViewController {
     private var contentUnderNotice: NSLayoutConstraint?
 
     override func loadView() {
-        let root = NSView()
+        let root = DeskView()
         addChild(content)
         let inner = content.view
         inner.translatesAutoresizingMaskIntoConstraints = false
@@ -358,6 +374,15 @@ final class NoticeBar: NSView {
         NSRect(x: 0, y: 0, width: 3, height: bounds.height).fill()
         Palette.rule.setFill()
         NSRect(x: 0, y: isFlipped ? bounds.height - 1 : 0, width: bounds.width, height: 1).fill()
+    }
+}
+
+/// The desk colour behind a document's content, so that any part the content does not draw shows the desk and not
+/// the window colour.
+final class DeskView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.desk.setFill()
+        dirtyRect.fill()
     }
 }
 
