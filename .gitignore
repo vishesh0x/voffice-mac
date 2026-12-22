@@ -1,0 +1,14 @@
+# Generated: Xcode project (from project.yml), core library and Swift binding (scripts/build-core.sh)
+Voffice.xcodeproj/
+App/Resources/Info.plist
+App/Resources/Voffice.entitlements
+Packages/VofficeKit/Generated/
+Packages/VofficeKit/Sources/VofficeCore/DocumentsFFI.swift
+Packages/VofficeKit/.build/
+Packages/VofficeKit/.swiftpm/
+.build/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store

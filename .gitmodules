@@ -1,0 +1,3 @@
+[submodule "voffice-core"]
+	path = voffice-core
+	url = https://github.com/vishesh0x/voffice-core
