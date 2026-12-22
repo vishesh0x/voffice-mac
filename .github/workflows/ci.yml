@@ -16,7 +16,7 @@ jobs:
           large=$(find . -path ./.git -prune -o -type f -size +2M -print)
           if [ -n "$large" ]; then echo "Files over 2 MB:"; echo "$large"; exit 1; fi
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
