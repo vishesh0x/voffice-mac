@@ -19,6 +19,11 @@ class VofficeDocument: NSDocument {
     /// saving writes a new modern file.
     var opensAsCopy = false
 
+    /// The notice bar of the window (guide section 8.5), or nil.
+    var notice: Notice? {
+        didSet { NotificationCenter.default.post(name: .vofficeNoticeChanged, object: self) }
+    }
+
     /// True when the person said Save on the save-loss sheet for this file in this session (guide section 8.6: ask
     /// on the first save only).
     var lossAccepted = false
@@ -216,6 +221,17 @@ class VofficeDocument: NSDocument {
     /// controller calls this after it opens the file.
     func becomeCopyIfNeeded() {
         guard opensAsCopy, let url = fileURL else { return }
+        let name = url.lastPathComponent
+        let text: String
+        switch format?.id ?? "" {
+        case "doc", "xls", "ppt":
+            text = "“\(name)” is in an old format. Voffice opened it as a copy and saves it as a new file."
+        case "epub":
+            text = "Voffice opened “\(name)” as a copy, so the book itself stays as it is."
+        default:
+            text = "Voffice opened “\(name)” as a copy, so the original file stays as it is."
+        }
+        notice = Notice(text: text, button: "Save As…", action: #selector(NSDocument.save(_:)))
         fileURL = nil
         fileModificationDate = nil
         fileType = Self.copyType

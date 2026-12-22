@@ -5,6 +5,15 @@ import VofficeKit
 extension Notification.Name {
     /// Posted with the document as its object when its content or state changes (the folio bar and inspector update).
     static let vofficeDocumentChanged = Notification.Name("in.visheshraghuvanshi.voffice.documentChanged")
+    /// Posted with the document as its object when its notice (guide section 8.5) changes.
+    static let vofficeNoticeChanged = Notification.Name("in.visheshraghuvanshi.voffice.noticeChanged")
+}
+
+/// One notice for the notice bar: a sentence and an optional button that sends `action` to the document.
+struct Notice {
+    var text: String
+    var button: String?
+    var action: Selector?
 }
 
 /// The one frame of every document window (guide section 6): unified toolbar, an optional sidebar, the content on the
@@ -15,6 +24,8 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     private var sidebarItem: NSSplitViewItem?
     private var inspectorItem: NSSplitViewItem?
     private var observer: NSObjectProtocol?
+    private var noticeObserver: NSObjectProtocol?
+    private var container: FolioContainer?
 
     init(document: VofficeDocument) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
@@ -38,6 +49,7 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
             sidebarItem = item
         }
         let content = FolioContainer(content: document.makeContentController(), folio: folio)
+        container = content
         split.addSplitViewItem(NSSplitViewItem(viewController: content))
         let inspector = NSHostingController(rootView: InspectorView(document: document))
         let item = NSSplitViewItem(inspectorWithViewController: inspector)
@@ -62,13 +74,24 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
         observer = NotificationCenter.default.addObserver(forName: .vofficeDocumentChanged, object: document, queue: .main) { [weak self] _ in
             self?.refreshFolio()
         }
+        noticeObserver = NotificationCenter.default.addObserver(forName: .vofficeNoticeChanged, object: document, queue: .main) { [weak self] _ in
+            self?.refreshNotice()
+        }
         refreshFolio()
+        refreshNotice()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let noticeObserver { NotificationCenter.default.removeObserver(noticeObserver) }
+    }
+
+    /// Shows the document's notice, or hides the bar.
+    func refreshNotice() {
+        guard let doc = vofficeDocument else { return }
+        container?.show(notice: doc.notice, target: doc) { [weak doc] in doc?.notice = nil }
     }
 
     var vofficeDocument: VofficeDocument? { document as? VofficeDocument }
@@ -143,18 +166,32 @@ final class FolioContainer: NSViewController {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    let noticeBar = NoticeBar()
+    private var contentTop: NSLayoutConstraint?
+    private var contentUnderNotice: NSLayoutConstraint?
+
     override func loadView() {
         let root = NSView()
         addChild(content)
         let inner = content.view
         inner.translatesAutoresizingMaskIntoConstraints = false
         folio.translatesAutoresizingMaskIntoConstraints = false
+        noticeBar.translatesAutoresizingMaskIntoConstraints = false
+        noticeBar.isHidden = true
         root.addSubview(inner)
         root.addSubview(folio)
+        root.addSubview(noticeBar)
+        let top = inner.topAnchor.constraint(equalTo: root.topAnchor)
+        contentTop = top
+        contentUnderNotice = inner.topAnchor.constraint(equalTo: noticeBar.bottomAnchor)
         NSLayoutConstraint.activate([
+            noticeBar.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            noticeBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            noticeBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            noticeBar.heightAnchor.constraint(equalToConstant: 32),
             inner.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             inner.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            inner.topAnchor.constraint(equalTo: root.topAnchor),
+            top,
             inner.bottomAnchor.constraint(equalTo: folio.topAnchor),
             folio.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             folio.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -166,6 +203,84 @@ final class FolioContainer: NSViewController {
 
     @objc func toggleFolioBar(_ sender: Any?) {
         folio.isHidden.toggle()
+    }
+
+    /// Shows one notice under the toolbar, or hides the bar (one notice at a time; the newest wins).
+    func show(notice: Notice?, target: AnyObject, onClose: @escaping () -> Void) {
+        _ = view
+        guard let notice else {
+            noticeBar.isHidden = true
+            contentUnderNotice?.isActive = false
+            contentTop?.isActive = true
+            return
+        }
+        noticeBar.configure(notice, target: target, onClose: onClose)
+        noticeBar.isHidden = false
+        contentTop?.isActive = false
+        contentUnderNotice?.isActive = true
+        NSAccessibility.post(element: noticeBar, notification: .layoutChanged)
+    }
+}
+
+/// The notice bar (guide section 8.5): 32 pt, paper, a 3 pt vermilion rule on the leading edge, the sentence in the
+/// system font 12 pt, a button and a close button on the trailing side.
+final class NoticeBar: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let button = NSButton(title: "", target: nil, action: nil)
+    private let close = NSButton()
+    private var onClose: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .labelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.bezelStyle = .push
+        button.controlSize = .small
+        close.bezelStyle = .inline
+        close.isBordered = false
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close notice")
+        close.target = self
+        close.action = #selector(closeNotice(_:))
+        for v in [label, button, close] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(v)
+        }
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 15),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            button.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 12),
+            button.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.leadingAnchor.constraint(equalTo: button.trailingAnchor, constant: 8),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(false)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Notice")
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func configure(_ notice: Notice, target: AnyObject, onClose: @escaping () -> Void) {
+        label.stringValue = notice.text
+        button.title = notice.button ?? ""
+        button.isHidden = notice.button == nil || notice.action == nil
+        button.target = target
+        button.action = notice.action
+        self.onClose = onClose
+    }
+
+    @objc private func closeNotice(_ sender: Any?) { onClose?() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.paper.setFill()
+        bounds.fill()
+        Palette.vermilion.setFill()
+        NSRect(x: 0, y: 0, width: 3, height: bounds.height).fill()
+        Palette.rule.setFill()
+        NSRect(x: 0, y: isFlipped ? bounds.height - 1 : 0, width: bounds.width, height: 1).fill()
     }
 }
 
