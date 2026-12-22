@@ -31,6 +31,54 @@ final class PDFViewController: NSViewController {
         NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
     }
 
+    // MARK: Page tools (Tools menu): each is one undoable step.
+
+    /// Tools > Rotate Left (Cmd+L) and Rotate Right (Cmd+R): the current page.
+    @objc func rotateLeft(_ sender: Any?) { rotate(by: -90) }
+    @objc func rotateRight(_ sender: Any?) { rotate(by: 90) }
+
+    func rotate(by degrees: Int) {
+        guard let page = document.pdfView.currentPage else { return }
+        page.rotation = (page.rotation + degrees + 360) % 360
+        document.undoManager?.registerUndo(withTarget: self) { vc in vc.rotate(by: -degrees) }
+        document.undoManager?.setActionName(degrees < 0 ? "Rotate Left" : "Rotate Right")
+        document.pdfView.layoutDocumentView()
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
+    }
+
+    /// Tools > Delete Page: the current page (Undo puts it back).
+    @objc func deletePage(_ sender: Any?) {
+        guard let pdf = document.pdf, let page = document.pdfView.currentPage, pdf.pageCount > 1 else { NSSound.beep(); return }
+        let index = pdf.index(for: page)
+        pdf.removePage(at: index)
+        document.undoManager?.registerUndo(withTarget: self) { vc in
+            pdf.insert(page, at: index)
+            vc.document.pdfView.go(to: page)
+            NotificationCenter.default.post(name: .vofficeDocumentChanged, object: vc.document)
+        }
+        document.undoManager?.setActionName("Delete Page")
+        NotificationCenter.default.post(name: .vofficeDocumentChanged, object: document)
+    }
+
+    /// Tools > Go to Page… (Opt+Cmd+G).
+    @objc func goToPage(_ sender: Any?) {
+        guard let pdf = document.pdf, let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Go to Page"
+        alert.informativeText = "Type a page number from 1 to \(pdf.pageCount)."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.font = BrandFont.dataLarge
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn, let n = Int(field.stringValue), n >= 1, n <= pdf.pageCount,
+                  let page = pdf.page(at: n - 1) else { return }
+            self.document.pdfView.go(to: page)
+        }
+    }
+
     @objc func zoomIn(_ sender: Any?) { document.pdfView.zoomIn(sender) }
     @objc func zoomOut(_ sender: Any?) { document.pdfView.zoomOut(sender) }
     @objc func zoomActual(_ sender: Any?) { document.pdfView.scaleFactor = 1 }

@@ -1,4 +1,5 @@
 import AppKit
+import VofficeKit
 
 /// The menu bar, built in code (guide section 12). Items send their actions down the responder chain, so each window
 /// kind answers the ones that apply to it and AppKit disables the rest.
@@ -11,6 +12,7 @@ enum MainMenu {
         main.addItem(submenu(formatMenu()))
         main.addItem(submenu(viewMenu()))
         main.addItem(submenu(slideMenu()))
+        main.addItem(submenu(toolsMenu()))
         let window = windowMenu()
         main.addItem(submenu(window))
         NSApp.windowsMenu = window
@@ -162,6 +164,20 @@ enum MainMenu {
         text.addItem(item("Justify", Selector(("alignJustified:"))))
         text.addItem(item("Align Right", Selector(("alignRight:")), "}"))
         m.addItem(submenu(text))
+        let styles = NSMenu(title: "Paragraph Styles")
+        for style in ParaStyle.menuOrder {
+            let key: String
+            switch style {
+            case .body: key = "0"
+            case .h1: key = "1"
+            case .h2: key = "2"
+            case .h3: key = "3"
+            default: key = ""
+            }
+            styles.addItem(item(style.label, #selector(WordViewController.applyParagraphStyle(_:)), key, [.command, .option],
+                                tag: Int(style.rawValue)))
+        }
+        m.addItem(submenu(styles))
         m.addItem(item("Show Colors", #selector(NSApplication.orderFrontColorPanel(_:)), "c", [.command, .shift]))
         return m
     }
@@ -190,6 +206,17 @@ enum MainMenu {
                             String(utf16CodeUnits: [unichar(NSPageUpFunctionKey)], count: 1), [])
         m.addItem(next)
         m.addItem(previous)
+        return m
+    }
+
+    /// PDF tools that act on the open PDF.
+    static func toolsMenu() -> NSMenu {
+        let m = NSMenu(title: "Tools")
+        m.addItem(item("Rotate Left", #selector(PDFViewController.rotateLeft(_:)), "l"))
+        m.addItem(item("Rotate Right", #selector(PDFViewController.rotateRight(_:)), "r"))
+        m.addItem(item("Go to Page…", #selector(PDFViewController.goToPage(_:)), "g", [.command, .option]))
+        m.addItem(.separator())
+        m.addItem(item("Delete Page", #selector(PDFViewController.deletePage(_:))))
         return m
     }
 
