@@ -90,8 +90,13 @@ enum FolderName {
 final class LibraryModel: ObservableObject {
     @Published var recents: [LibraryFile] = []
 
+    /// Reads the recent files' details off the main thread; files that are gone are left out (review 1, R2-8, R3-14).
     func reload() {
-        recents = NSDocumentController.shared.recentDocumentURLs.map(LibraryFile.init)
+        let urls = NSDocumentController.shared.recentDocumentURLs
+        DispatchQueue.global(qos: .userInitiated).async {
+            let files = urls.filter { (try? $0.checkResourceIsReachable()) == true }.map(LibraryFile.init)
+            DispatchQueue.main.async { self.recents = files }
+        }
     }
 
     struct DayGroup: Identifiable {
@@ -185,7 +190,10 @@ struct LibraryView: View {
             TemplateChooser(isPresented: $choosingTemplate)
         }
         .onAppear { model.reload() }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in model.reload() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            // Only when the Library window itself becomes key.
+            if (note.object as? NSWindow) === LibraryWindowController.shared.window { model.reload() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .vofficeShowTemplates)) { _ in choosingTemplate = true }
     }
 
