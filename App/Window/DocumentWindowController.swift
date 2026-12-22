@@ -71,15 +71,22 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
             _ = contentController.view
             folio.accessory = c.folioAccessory
         }
-        split.addSplitViewItem(NSSplitViewItem(viewController: content))
+        let contentItem = NSSplitViewItem(viewController: content)
+        // The content takes the free width and never gets narrower than 360 pt.
+        contentItem.minimumThickness = 360
+        contentItem.holdingPriority = .defaultLow
+        split.addSplitViewItem(contentItem)
         let inspector = NSHostingController(rootView: InspectorView(document: document))
+        // The SwiftUI inspector must not put size constraints on the window (long text in it could push the content
+        // out of the window).
+        inspector.sizingOptions = []
         let item = NSSplitViewItem(inspectorWithViewController: inspector)
         item.minimumThickness = 240
         item.maximumThickness = 360
         item.isCollapsed = true
         split.addSplitViewItem(item)
         inspectorItem = item
-        split.splitView.autosaveName = "VofficeSplit.\(type(of: document).family.rawValue)"
+        split.splitView.autosaveName = "VofficeSplit.v2.\(type(of: document).family.rawValue)"
 
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1180, height: 820))
@@ -120,6 +127,14 @@ final class DocumentWindowController: NSWindowController, NSToolbarDelegate, NSW
     }
 
     var vofficeDocument: VofficeDocument? { document as? VofficeDocument }
+
+    // The document is set on the controller after init: fill the folio bar and the notice then.
+    override var document: AnyObject? {
+        didSet {
+            refreshFolio()
+            refreshNotice()
+        }
+    }
 
     /// The folio bar line: the document's own parts, then when it was saved.
     func refreshFolio() {
