@@ -22,8 +22,9 @@ final class WordViewController: NSViewController, NSTextViewDelegate {
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = true
-        scroll.backgroundColor = Palette.desk
+        // The desk and the page are drawn by PaperColumnView itself (draw(_:)), not by the scroll view's background or
+        // by layer properties, so they do not depend on how macOS composites scroll views under the toolbar.
+        scroll.drawsBackground = false
         scroll.allowsMagnification = true
         scroll.minMagnification = 0.25
         scroll.maxMagnification = 4
@@ -154,9 +155,23 @@ final class WordViewController: NSViewController, NSTextViewDelegate {
     @objc func zoomActual(_ sender: Any?) { scroll.animator().magnification = 1 }
 }
 
+/// The white page: drawn in draw(_:), with a 1 pt rule edge (guide 5.4). It holds the text view.
+final class PageView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.white.setFill()
+        dirtyRect.fill()
+        NSColor(red: 0xE7 / 255, green: 0xE3 / 255, blue: 0xDA / 255, alpha: 1).setStroke()
+        let edge = NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5))
+        edge.lineWidth = 1
+        edge.stroke()
+    }
+
+    override var isOpaque: Bool { true }
+}
+
 /// The desk under a column of paper: the white page (with a 1 pt edge and a small shadow, guide 5.4) holds the text.
 final class PaperColumnView: NSView {
-    let paper = NSView()
+    let paper = PageView()
     var pageWidth: CGFloat = 595
     var margins = NSEdgeInsets(top: 72, left: 72, bottom: 72, right: 72)
     var textView: NSTextView? {
@@ -174,18 +189,22 @@ final class PaperColumnView: NSView {
         // The page is white in both modes, so it and the text view on it use the light appearance: a dark caret and the
         // light selection colour on white (review 1, R1-1).
         paper.appearance = NSAppearance(named: .aqua)
-        paper.wantsLayer = true
-        paper.layer?.backgroundColor = NSColor.white.cgColor
-        paper.layer?.borderWidth = 1
-        paper.layer?.borderColor = Palette.rule.cgColor
-        paper.shadow = {
-            let s = NSShadow()
-            s.shadowOffset = NSSize(width: 0, height: -1)
-            s.shadowBlurRadius = 3
-            s.shadowColor = NSColor.black.withAlphaComponent(0.1)
-            return s
-        }()
         addSubview(paper)
+    }
+
+    /// The desk, and a soft shadow under the page.
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.desk.setFill()
+        dirtyRect.fill()
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowBlurRadius = 3
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.12)
+        shadow.set()
+        NSColor.white.setFill()
+        paper.frame.fill()
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -234,12 +253,8 @@ final class PaperColumnView: NSView {
         }
     }
 
-    override func updateLayer() {}
-
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            paper.layer?.borderColor = Palette.rule.cgColor
-        }
+        needsDisplay = true
     }
 }
