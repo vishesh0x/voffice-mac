@@ -65,10 +65,8 @@ enum MainMenu {
         newKinds.addItem(item("Presentation", #selector(AppDelegate.newBlankPresentation(_:))))
         m.addItem(submenu(newKinds))
         m.addItem(item("Open…", #selector(StandardActions.openDocument(_:)), "o"))
-        // AppKit fills the menu that holds the Clear Menu item with the recent documents.
-        let recent = NSMenu(title: "Open Recent")
-        recent.addItem(item("Clear Menu", #selector(StandardActions.clearRecentDocuments(_:))))
-        m.addItem(submenu(recent))
+        // AppKit adds its own Open Recent menu (with Clear Menu) after Open… in a document app. A second one here
+        // showed twice on macOS 27.
         m.addItem(.separator())
         m.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
         m.addItem(item("Save", #selector(StandardActions.saveDocument(_:)), "s"))
