@@ -492,7 +492,14 @@ final class NoticeBar: NSView {
 /// The desk colour behind a document's content, so that any part the content does not draw shows the desk and not
 /// the window colour.
 final class DeskView: NSView {
+    #if DEBUG
+    private var drew = false
+    #endif
+
     override func draw(_ dirtyRect: NSRect) {
+        #if DEBUG
+        if !drew { drew = true; print("voffice-drawn: DeskView \(dirtyRect) in \(String(describing: window?.title))") }
+        #endif
         Palette.desk.setFill()
         dirtyRect.fill()
     }

@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The document controller must exist before the shared one is asked for, so that it is the shared one.
         _ = VofficeDocumentController()
+        #if DEBUG
+        Diagnostics.startWatchdog()
+        #endif
         Prefs.register()
         Prefs.applyAppearance()
         NSApp.mainMenu = MainMenu.build()
@@ -58,7 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Commands that work with no document open
 
-    /// Window > Library (Shift+Cmd+L).
+    #if DEBUG
+    /// Debug > Open Test Windows (debug builds only).
+    @objc func openTestWindows(_ sender: Any?) { Diagnostics.openTestWindows() }
+    #endif
+
     /// Help > Keyboard Shortcuts: the shortcuts of the menus, in one window (guide 12).
     @objc func showShortcuts(_ sender: Any?) {
         var lines: [String] = []
@@ -116,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         SettingsWindowController.shared.show(sender)
     }
 
+    /// Window > Library (Shift+Cmd+L).
     @objc func showLibrary(_ sender: Any?) {
         LibraryWindowController.shared.showWindow(sender)
         LibraryWindowController.shared.window?.makeKeyAndOrderFront(sender)

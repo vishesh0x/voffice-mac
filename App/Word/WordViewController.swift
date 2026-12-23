@@ -193,7 +193,14 @@ final class WordViewController: NSViewController, NSTextViewDelegate, Zoomable {
 
 /// The white page: drawn in draw(_:), with a 1 pt rule edge (guide 5.4). It holds the text view.
 final class PageView: NSView {
+    #if DEBUG
+    private var drew = false
+    #endif
+
     override func draw(_ dirtyRect: NSRect) {
+        #if DEBUG
+        if !drew { drew = true; print("voffice-drawn: PageView \(dirtyRect) in \(String(describing: window?.title))") }
+        #endif
         NSColor.white.setFill()
         dirtyRect.fill()
         NSColor(red: 0xE7 / 255, green: 0xE3 / 255, blue: 0xDA / 255, alpha: 1).setStroke()
@@ -228,8 +235,15 @@ final class PaperColumnView: NSView {
         addSubview(paper)
     }
 
+    #if DEBUG
+    private var drew = false
+    #endif
+
     /// The desk, and a soft shadow under the page.
     override func draw(_ dirtyRect: NSRect) {
+        #if DEBUG
+        if !drew { drew = true; print("voffice-drawn: PaperColumnView \(dirtyRect)") }
+        #endif
         Palette.desk.setFill()
         dirtyRect.fill()
         NSGraphicsContext.saveGraphicsState()
@@ -269,21 +283,38 @@ final class PaperColumnView: NSView {
         superview?.postsFrameChangedNotifications = true
     }
 
-    @objc private func clipChanged() { scheduleLayout() }
+    private var lastClipSize = NSSize.zero
+
+    /// Only a real change of the visible size lays the page out again (a frame notification with the same size, or a
+    /// part of a point, does not), so that a layout cannot start the next one.
+    @objc private func clipChanged() {
+        guard let size = superview?.bounds.size else { return }
+        if abs(size.width - lastClipSize.width) < 0.5, abs(size.height - lastClipSize.height) < 0.5 { return }
+        lastClipSize = size
+        scheduleLayout()
+    }
+
+    private let loop = Diagnostics.LoopCounter("PaperColumnView.layoutPaper", limit: 60)
 
     /// Places the page in the middle of the visible width, 32 pt from the desk's edges, and sizes the desk to it.
     func layoutPaper() {
-        guard let textView else { return }
+        guard let textView, loop.tick() else { return }
         textView.layoutManager?.ensureLayout(for: textView.textContainer!)
         let used = textView.layoutManager?.usedRect(for: textView.textContainer!).height ?? 0
         let textWidth = max(72, pageWidth - margins.left - margins.right)
-        let textHeight = max(used, 20)
-        textView.frame = NSRect(x: margins.left, y: margins.top, width: textWidth, height: textHeight)
-        let paperHeight = margins.top + textHeight + margins.bottom
-        let visible = superview?.bounds.width ?? pageWidth
-        let width = max(visible, pageWidth + 64)
-        paper.frame = NSRect(x: ((width - pageWidth) / 2).rounded(), y: 32, width: pageWidth, height: paperHeight)
-        let height = max(paperHeight + 64, superview?.bounds.height ?? 0)
+        // Whole points only: a part of a point (from a zoom) must not change a frame again on each layout.
+        let textHeight = max(used, 20).rounded(.up)
+        let textFrame = NSRect(x: margins.left.rounded(), y: margins.top.rounded(), width: textWidth.rounded(), height: textHeight)
+        if textView.frame != textFrame { textView.frame = textFrame }
+        let paperHeight = (margins.top + textHeight + margins.bottom).rounded(.up)
+        let visible = (superview?.bounds.width ?? pageWidth).rounded(.down)
+        let width = max(visible, (pageWidth + 64).rounded(.up))
+        let paperFrame = NSRect(x: ((width - pageWidth) / 2).rounded(), y: 32, width: pageWidth.rounded(), height: paperHeight)
+        if paper.frame != paperFrame {
+            paper.frame = paperFrame
+            needsDisplay = true
+        }
+        let height = max(paperHeight + 64, (superview?.bounds.height ?? 0).rounded(.down))
         if frame.size != NSSize(width: width, height: height) {
             setFrameSize(NSSize(width: width, height: height))
         }

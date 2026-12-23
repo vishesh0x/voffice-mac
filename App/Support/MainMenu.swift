@@ -38,6 +38,11 @@ enum MainMenu {
         help.addItem(item("Third-Party Licences", #selector(AppDelegate.showLicences(_:))))
         main.addItem(submenu(help))
         NSApp.helpMenu = help
+        #if DEBUG
+        let debug = NSMenu(title: "Debug")
+        debug.addItem(item("Open Test Windows", #selector(AppDelegate.openTestWindows(_:))))
+        main.addItem(submenu(debug))
+        #endif
         return main
     }
 
